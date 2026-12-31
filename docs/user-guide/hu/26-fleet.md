@@ -347,13 +347,16 @@ A `type: command` feladat a `command` mezőt `bash -lc`-vel futtatja a dashboard
 | Mező | Alapérték | Jelentés |
 |------|-----------|----------|
 | `command` | -- | Shell parancs; parancs nélküli feladat kimarad |
-| `timeoutMs` | `10000` | Futásidő-korlát |
+| `timeoutMs` | `10000` | Futásidő-korlát. Azt az időt számolja, amíg a gép ébren volt: a futás közbeni alvást nem terheli a parancsra |
 | `failThreshold` | `2` | Hány egymás utáni hiba után jön az első riasztás |
 
 - A parancs **aszinkron** fut, így a dashboard közben is kiszolgálja a kéréseket. A dashboard saját API-ját hívó parancs (`curl http://localhost:<port>/api/...`) ezért kap választ.
 - Időtúllépéskor a **teljes folyamatfa** leáll (SIGTERM, 2 másodperc után SIGKILL), nem csak a shell, és a futás hibának számít.
 - Az az előfordulás, amely még fut, amikor a következő esedékes (vagy egy kézi futtatás) megérkezik, kimarad, sosem indul kétszer.
-- Az állapotot feladatonként a `store/command-task-health.json` tartja (hibasorozat, utolsó státusz, utolsó futás). Telegram-riasztás egyszer megy, amikor a sorozat eléri a `failThreshold`-ot, és helyreállás-üzenet, amikor a feladat újra sikeres. `failThreshold: 1` mellett már az első hiba riaszt. A `42`-es kilépési kód **lelet**, nem hiba: a futás span-je `ok` marad (így nem számít hibának az Áttekintésen), a hibasorozatot nem érinti, a lelet kezdetén egy "lelet" riasztás megy, a helyreállás-üzenet az első tiszta futás után jön. A riasztáshoz be kell állítani a Telegram tokent és a chat azonosítót, különben csak naplózódik.
+- **Nincs visszatartás**: a parancs típusú feladat figyelmen kívül hagyja az ágens-feladatokra érvényes "kihagyás, ha foglalt" opciót, a használati-keret miatti visszatartást és az előellenőrzést.
+- **Kimenet**: a 0-s kilépési kód siker. Bármilyen más kilépési kód, az indítás sikertelensége vagy az időkorlát elérése hiba. A standard kimenet elvész; a hibakimenet első 200 karaktere a hiba részleteként (`lastDetail`) megmarad.
+- **Leállás után pótlás**: ha a dashboard le volt állva, amikor egy futás esedékes lett, a következő induláskor pótlódik, ha legfeljebb 24 órás (a parancs típusnál alapértelmezetten; a feladatoknál 3 óra, a szívdobogásoknál 30 perc). A régebbi esedékességek kihagyottként kerülnek rögzítésre.
+- Az állapotot feladatonként a `store/command-task-health.json` tartja: a hibasorozatot, azt, hogy ment-e már riasztás, az utolsó állapotot (`ok`, `findings` vagy `fail`), az utolsó futás idejét (ezredmásodperc az epoch óta) és a `lastDetail` mezőt, azaz hogy az utolsó futás miért végződött úgy. Telegram-riasztás egyszer megy, amikor a sorozat eléri a `failThreshold`-ot, és helyreállás-üzenet, amikor a feladat újra sikeres. `failThreshold: 1` mellett már az első hiba riaszt. A `42`-es kilépési kód **lelet**, nem hiba: a futás span-je `ok` marad (így nem számít hibának az Áttekintésen), a hibasorozatot nem érinti, a lelet kezdetén egy "lelet" riasztás megy, a helyreállás-üzenet az első tiszta futás után jön. A riasztáshoz be kell állítani a Telegram tokent és a chat azonosítót, különben csak naplózódik. A riasztás szövege jelenleg mindig magyar.
 
 Példa: éjszakai mentés, amely az első hibánál riaszt (adj neki bőséges időkorlátot, az alapértelmezett 10 másodperc kevés egy mentéshez):
 
@@ -369,6 +372,8 @@ Példa: éjszakai mentés, amely az első hibánál riaszt (adj neki bőséges i
   "failThreshold": 1
 }
 ```
+
+Az API-n a `POST /api/schedules` hívás `type: command` típussal `command` értéket kér, `prompt` nélkül; a `timeoutMs` és a `failThreshold` opcionális pozitív egész szám. A szerver elutasítja azt a módosítást, amely a parancs típusú feladatot másik típusra váltaná, hacsak a kérés nem küldi az `allowTypeChange: true` értéket, így egy régebbi kliens nem alakíthatja át véletlenül.
 
 ### Feladat kézi futtatása
 

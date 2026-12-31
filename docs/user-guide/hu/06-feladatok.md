@@ -77,39 +77,13 @@ A lista sorában a **Futtatás most** gomb azonnal, az ütemezéstől független
 
 A parancs típusú feladat egy nyers shell-parancsot (`bash -lc`) futtat a szerveren. Nincs benne AI modell és ágens-munkamenet, ezért nem fogyaszt tokent, és akkor is működik, ha az ágens le van állítva vagy éppen dolgozik. Olyan ellenőrzésekre és munkákra való, amelyek nem függhetnek AI-tól: éjszakai adatmentés, token-frissítés, lemez-ellenőrzés.
 
-| Beállítás | Jelentés |
-|-----------|----------|
-| `command` | A futtatandó shell-parancs |
-| `timeoutMs` | Időkorlát ezredmásodpercben (alapértelmezetten 10000). Azt az időt számolja, amíg a gép ébren volt: a futás közbeni alvást nem terheli a parancsra |
-| `failThreshold` | Hány egymás utáni hiba után megy riasztás (alapértelmezetten 2) |
-
-Működése:
-
-- **Siker és hiba** - a 0-s kilépési kód siker. Bármilyen más kilépési kód, az indítás sikertelensége vagy az időkorlát elérése hiba. A standard kimenet elvész; a hibakimenet első 200 karaktere a hiba részleteként megmarad.
-- **Nincs visszatartás** - a parancs típusú feladat figyelmen kívül hagyja az ágens-feladatokra érvényes "kihagyás, ha foglalt" opciót, a használati-keret miatti visszatartást és az előellenőrzést.
-- **Aszinkron** - a parancs a háttérben fut, és soha nem blokkolja a dashboardot, így akár a dashboard saját API-ját is hívhatja. Az időkorlát elérésekor a parancs által indított teljes folyamatfa leáll (először szelíd leállítás, 2 másodperc után kényszerített), nem csak a shell.
-- **Nincs átfedés** - ha az előző futás még tart, amikor a következő esedékes lenne, vagy amikor a Futtatás most gombot nyomod, az új futás kimarad ahelyett, hogy kétszer indulna.
-- **Leállás után** - ha a dashboard le volt állva, amikor egy parancs típusú feladat esedékes lett, a futás a következő induláskor pótlódik, amíg alapértelmezetten legfeljebb 24 órás (a feladatoknál 3 óra, a szívdobogásoknál 30 perc). A régebbi esedékességek kihagyottként kerülnek rögzítésre.
-
-### Állapotfájl és hiba-riasztások
-
-Minden futás frissíti a `store/command-task-health.json` fájlt, amely parancs típusú feladatonként egy bejegyzést tartalmaz: az egymás utáni hibák számát, hogy ment-e már riasztás, az utolsó állapotot (`ok`, `findings` vagy `fail`), az utolsó futás idejét (ezredmásodperc az epoch óta) és a `lastDetail` mezőt, azaz hogy az utolsó futás miért végződött úgy (a kilépési kód a hibakimenet elejével, vagy az időtúllépés).
-
-- Egy sikeres futás nullázza a hibaszámlálót.
-- Amikor a számláló eléri a `failThreshold` értékét, egyetlen Telegram-riasztás megy a tulajdonosnak a hiba részleteivel. A további hibák nem ismétlik a riasztást.
-- A riasztás utáni első sikeres futás egyetlen "helyreállt" üzenetet küld, és törli a riasztási állapotot.
-- Az a parancs, amely valamit ellenőriz és jelentése van (figyelő), `42`-es kóddal léphet ki. Ez **lelet**, nem futási hiba: az Áttekintésen nem számít hibának, nem növeli a hibaszámlálót, és a lelet kezdetén egyetlen "lelet" riasztást küld (az első tiszta futás után "helyreállt" üzenet jön). Minden más nem nulla kilépési kód továbbra is hiba.
-- A riasztáshoz be kell állítani a Telegram bot tokent és a tulajdonos csevegését; ennek hiányában a riasztás kimarad, és csak a naplóba kerül. A riasztás szövege jelenleg mindig magyar.
-
-Minden lefutott futás bekerül a feladat futási előzményeibe is. A listában látható `parancs lefutott` jelvény csak azt jelzi, hogy a futás elindult; az eredményt az állapotfájlból lehet kiolvasni.
+A beállításokat, a futás működését, a riasztásokat, az állapotfájlt és az API-mezőket a [26-os fejezet Command feladatok része](26-fleet.md#command-feladatok) írja le.
 
 ### Beállítás
 
 Az Új feladat ablakban válaszd a **Parancs (shell, LLM nélkül)** típust. Az ablak ilyenkor a **Parancs** mezőt (kötelező), az **Időkorlát (ms)** és a **Riasztás ennyi egymás utáni hiba után** értékét kéri, a prompt nem kötelező, és nem kerül elküldésre. A Szerkesztés ablak a meglévő parancs típusú feladatot ugyanígy mutatja, letiltott típusválasztóval, és mentéskor megtartja a típusát.
 
-Az API-n a `POST /api/schedules` hívás `command` típussal `command` értéket kér, `prompt` nélkül; a `timeoutMs` és a `failThreshold` opcionális pozitív egész szám.
-
-A szerver elutasítja azt a módosítást, amely a parancs típusú feladatot másik típusra váltaná, hacsak a kérés kifejezetten nem küldi az `allowTypeChange: true` értéket, így egy régebbi kliens nem alakíthatja át véletlenül.
+Minden lefutott futás bekerül a feladat futási előzményeibe is. A listában látható `parancs lefutott` jelvény csak azt jelzi, hogy a futás elindult; az eredményt az állapotfájlból lehet kiolvasni, lásd a 26-os fejezetet.
 
 ---
 

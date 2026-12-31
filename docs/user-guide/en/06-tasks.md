@@ -77,39 +77,13 @@ The **Run now** button in the list row runs the task immediately, outside its sc
 
 A command task runs a raw shell command (`bash -lc`) on the server. There is no AI model and no agent session involved, so it costs no tokens and works even when the agent is stopped or busy. It is meant for checks and jobs that must not depend on an AI: a nightly backup, a token refresh, a disk check.
 
-| Setting | Meaning |
-|---------|---------|
-| `command` | The shell command to run |
-| `timeoutMs` | Time limit in milliseconds (default 10000). It counts the time the computer was awake: a sleep in the middle of a run is not charged to the command |
-| `failThreshold` | Consecutive failures before an alert is sent (default 2) |
-
-How it behaves:
-
-- **Success and failure** - exit code 0 is a success. Any other exit code, a failure to start, or hitting the time limit is a failure. Standard output is discarded; the first 200 characters of the error output are kept as the failure detail.
-- **Not held back** - a command task ignores the skip-if-busy option, the usage-quota hold-back and the pre-check that apply to agent tasks.
-- **Asynchronous** - the command runs in the background and never blocks the dashboard, so it may even call the dashboard's own API. When the time limit is reached, the whole process tree the command started is stopped (a polite stop first, a forced kill after 2 seconds), not just the shell.
-- **No overlap** - if the previous run is still going when the next one is due, or when you press Run now, the new run is skipped instead of started twice.
-- **After downtime** - if the dashboard was down when a command task was due, the run is caught up on the next start as long as it is at most 24 hours old by default (tasks: 3 hours, heartbeats: 30 minutes). Older occurrences are recorded as missed.
-
-### Health file and failure alerts
-
-Every run updates `store/command-task-health.json`, which holds one entry per command task: the number of consecutive failures, whether an alert has already been sent, the last status (`ok`, `findings` or `fail`), the time of the last run (milliseconds since the epoch) and `lastDetail`, why the last run ended as it did (the exit code with the start of the error output, or the timeout).
-
-- A success resets the failure counter.
-- When the counter reaches `failThreshold`, one Telegram alert goes to the owner with the failure detail. Further failures do not repeat the alert.
-- The first success after an alert sends a single "recovered" message and clears the alert state.
-- A command that checks something and has a report (a monitor) can exit with code `42`. That is a **finding**, not a failed run: it does not count as an error on the Overview, does not touch the failure counter, and sends one "finding" alert when the findings start (and a "recovered" message after the first clean run). Any other non-zero exit stays a failure.
-- Alerts need the Telegram bot token and the owner chat to be configured; otherwise the alert is skipped and only written to the log. The alert text is currently always Hungarian.
-
-Each finished run is also added to the task's run history. The badge in the list (`command ran`) only tells that the run was started; read the health file for the result.
+The settings, how a run behaves, the failure alerts, the health file and the API fields are described in [Command tasks in chapter 26](26-fleet.md#command-tasks).
 
 ### Setting one up
 
 Choose the **Command (shell, no LLM)** type in the New task dialog. The dialog then asks for the **Command** (required), the **Timeout (ms)** and **Alert after this many consecutive failures**, and the prompt is not required and is not sent. The Edit dialog shows an existing command task the same way with the type selector disabled, and keeps its type when you save it.
 
-Through the API, `POST /api/schedules` with `type` set to `command` needs a `command` and no `prompt`; `timeoutMs` and `failThreshold` are optional positive integers.
-
-The server refuses a change that would turn a command task into another type unless the request explicitly sends `allowTypeChange: true`, so an older client cannot convert it by accident.
+Each finished run is also added to the task's run history. The badge in the list (`command ran`) only tells that the run was started; the result is in the health file, see chapter 26.
 
 ---
 

@@ -347,13 +347,16 @@ A `type: command` task runs its `command` through `bash -lc` inside the dashboar
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `command` | -- | Shell command; a task without one is skipped |
-| `timeoutMs` | `10000` | Run time limit |
+| `timeoutMs` | `10000` | Run time limit. It counts the time the computer was awake: a sleep in the middle of a run is not charged to the command |
 | `failThreshold` | `2` | Consecutive failures before the first alert |
 
 - The command runs **asynchronously**, so the dashboard keeps serving requests while it runs. A command that calls the dashboard's own API (`curl http://localhost:<port>/api/...`) therefore gets an answer.
 - On timeout the **whole process tree** is stopped (SIGTERM, then SIGKILL after 2 seconds), not only the shell, and the run counts as a failure.
 - A run that is still in progress when the next occurrence (or a manual run) arrives is skipped, never started twice.
-- Health is tracked per task in `store/command-task-health.json` (failure streak, last status, last run). A Telegram alert is sent once when the streak reaches `failThreshold`, and a recovery message when the task succeeds again. With `failThreshold: 1` the first failure alerts. Exit code `42` is a **finding**, not a failure: the run span stays `ok` (so it is not an error on the Overview), the failure streak is untouched, one "finding" alert goes out when the findings start, and the recovery message follows the first clean run. Alerts need the Telegram token and chat id to be configured; otherwise they are only logged.
+- **Not held back**: a command task ignores the skip-if-busy option, the usage-quota hold-back and the pre-check that apply to agent tasks.
+- **Output**: exit code 0 is a success; any other exit code, a failure to start or the time limit is a failure. Standard output is discarded. The first 200 characters of the error output are kept as the failure detail (`lastDetail`).
+- **Catch-up after downtime**: a run that was due while the dashboard was down is caught up at the next start if it is at most 24 hours old (the default for command tasks; 3 hours for tasks, 30 minutes for heartbeats). Older occurrences are recorded as missed.
+- Health is tracked per task in `store/command-task-health.json`: the failure streak, whether an alert was sent, the last status (`ok`, `findings` or `fail`), the last run time (milliseconds since the epoch) and `lastDetail`, the reason the last run ended as it did. A Telegram alert is sent once when the streak reaches `failThreshold`, and a recovery message when the task succeeds again. With `failThreshold: 1` the first failure alerts. Exit code `42` is a **finding**, not a failure: the run span stays `ok` (so it is not an error on the Overview), the failure streak is untouched, one "finding" alert goes out when the findings start, and the recovery message follows the first clean run. Alerts need the Telegram token and chat id to be configured; otherwise they are only logged. The alert text is currently always Hungarian.
 
 Example, a nightly backup that alerts on the first failure (give it a generous timeout, the default 10 seconds is too short for a backup):
 
@@ -369,6 +372,8 @@ Example, a nightly backup that alerts on the first failure (give it a generous t
   "failThreshold": 1
 }
 ```
+
+Through the API, `POST /api/schedules` with `type: command` needs a `command` and no `prompt`; `timeoutMs` and `failThreshold` are optional positive integers. The server refuses a change that would turn a command task into another type unless the request sends `allowTypeChange: true`, so an older client cannot convert it by accident.
 
 ### Running a task manually
 
