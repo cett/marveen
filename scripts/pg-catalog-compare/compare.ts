@@ -78,19 +78,26 @@ export interface SectionReport {
   countB: number
   onlyA: Multi[]
   onlyB: Multi[]
+  /** not read (catalog-only run): not compared, never counted as same */
+  skipped: boolean
 }
 
 export interface RenameUse {
   entry: RenameEntry
   occurrences: number
+  /** the rename's section was skipped, so zero matches are not a stale entry (it was not checked) */
+  unchecked: boolean
 }
 
 export interface CompareReport {
+  /** no problems and no difference in the sections that were compared (a skipped section does not make this false) */
   ok: boolean
   sections: SectionReport[]
   renameUses: RenameUse[]
   /** stale renames, empty sections that are not declared, declared-empty sections with rows */
   problems: string[]
+  /** sections that were not read: a run with any of them is not a full match, even when `ok` */
+  skipped: SectionName[]
 }
 
 /**
@@ -110,6 +117,8 @@ export interface CompareOptions {
   renames?: RenameEntry[]
   replacements?: DeclaredReplacement[]
   expectedEmpty?: Partial<Record<SectionName, string>>
+  /** sections that were not read (catalog-only): skipped, not compared, not an empty-section problem */
+  skipped?: SectionName[]
 }
 
 /** Applies the declared replacements to A's reading. A replacement that matches no single row of A is a problem. */
@@ -154,6 +163,7 @@ function escapeRegExp(s: string): string {
 export function applyRenames(
   reading: CatalogReading,
   renames: RenameEntry[],
+  skipped: SectionName[] = [],
 ): { reading: CatalogReading; uses: RenameUse[]; problems: string[] } {
   const problems: string[] = []
   const uses: RenameUse[] = []
@@ -168,7 +178,9 @@ export function applyRenames(
       continue
     }
     const re = new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(entry.from)}(?![A-Za-z0-9_])`, 'g')
-    const sections: SectionName[] = entry.section === '*' ? [...SECTIONS] : [entry.section]
+    // a skipped section is not read, so a rename that reaches it cannot be checked against it
+    const sections: SectionName[] = (entry.section === '*' ? [...SECTIONS] : [entry.section]).filter((s) => !skipped.includes(s))
+    const reachesSkipped = entry.section === '*' ? skipped.length > 0 : skipped.includes(entry.section)
     let occurrences = 0
     const next = { ...current } as CatalogReading
     for (const section of sections) {
@@ -177,8 +189,9 @@ export function applyRenames(
         return { key: row.key.replace(re, entry.to), value: row.value.replace(re, entry.to) }
       })
     }
-    uses.push({ entry, occurrences })
-    if (occurrences === 0) {
+    const unchecked = reachesSkipped && occurrences === 0
+    uses.push({ entry, occurrences, unchecked })
+    if (occurrences === 0 && !unchecked) {
       problems.push(`rename ${entry.from} -> ${entry.to} (${entry.section}) matched nothing in A: stale entry, remove it`)
     }
     current = next
@@ -193,7 +206,8 @@ function emptyReading(): CatalogReading {
 /** Compares A (renamed by the declared map) with B. Pure: the same inputs always give the same report. */
 export function compareSnapshots(a: CatalogReading, b: CatalogReading, opts: CompareOptions = {}): CompareReport {
   const expectedEmpty = opts.expectedEmpty ?? EXPECTED_EMPTY
-  const renamed0 = applyRenames(a, opts.renames ?? [])
+  const skipped = opts.skipped ?? []
+  const renamed0 = applyRenames(a, opts.renames ?? [], skipped)
   const replaced = applyReplacements(renamed0.reading, opts.replacements ?? [])
   const renamed = { reading: replaced.reading, uses: renamed0.uses, problems: [...renamed0.problems, ...replaced.problems] }
   const problems: string[] = [...renamed.problems]
@@ -201,6 +215,11 @@ export function compareSnapshots(a: CatalogReading, b: CatalogReading, opts: Com
   const bReading = b ?? emptyReading()
 
   for (const section of SECTIONS) {
+    if (skipped.includes(section)) {
+      // not read on either side: nothing is compared, and it is not reported as same or as an empty section
+      sections.push({ section, countA: 0, countB: 0, onlyA: [], onlyB: [], skipped: true })
+      continue
+    }
     const rowsA = renamed.reading[section] ?? []
     const rowsB = bReading[section] ?? []
     const counts = new Map<string, { key: string; value: string; a: number; b: number }>()
@@ -232,7 +251,7 @@ export function compareSnapshots(a: CatalogReading, b: CatalogReading, opts: Com
     if (rowsA.length > 0 && reason !== undefined) {
       problems.push(`section ${section} is declared empty (${reason}) but has ${rowsA.length} row(s) in A: remove the declaration`)
     }
-    sections.push({ section, countA: rowsA.length, countB: rowsB.length, onlyA, onlyB })
+    sections.push({ section, countA: rowsA.length, countB: rowsB.length, onlyA, onlyB, skipped: false })
   }
 
   const diffs = sections.reduce((n, s) => n + s.onlyA.length + s.onlyB.length, 0)
@@ -241,6 +260,7 @@ export function compareSnapshots(a: CatalogReading, b: CatalogReading, opts: Com
     sections,
     renameUses: renamed.uses,
     problems,
+    skipped: [...skipped],
   }
 }
 
@@ -266,6 +286,11 @@ function shown(section: SectionName, value: string): string {
 export function formatReport(report: CompareReport): string {
   const lines: string[] = []
   for (const s of report.sections) {
+    if (s.skipped) {
+      // a skipped section prints no counts: nothing was read, so a count would look like a comparison
+      lines.push(`${s.section.padEnd(20)} SKIPPED (catalog-only: rows not read, not compared)`)
+      continue
+    }
     const diffs = s.onlyA.length + s.onlyB.length
     const status = diffs === 0 && s.countA > 0 ? 'same' : diffs === 0 ? 'same (empty, declared)' : `${diffs} difference(s)`
     lines.push(`${s.section.padEnd(20)} A=${String(s.countA).padStart(5)} B=${String(s.countB).padStart(5)}  ${status}`)
@@ -273,9 +298,12 @@ export function formatReport(report: CompareReport): string {
     for (const d of s.onlyB) lines.push(`    only in B (x${d.count}): ${d.key} | ${shown(s.section, d.value)}`)
   }
   for (const u of report.renameUses) {
-    lines.push(`rename ${u.entry.from} -> ${u.entry.to} (${u.entry.section}): ${u.occurrences} match(es) in A; reason: ${u.entry.reason}`)
+    const note = u.unchecked ? ' (not checked: its section was skipped)' : ''
+    lines.push(`rename ${u.entry.from} -> ${u.entry.to} (${u.entry.section}): ${u.occurrences} match(es) in A${note}; reason: ${u.entry.reason}`)
   }
   for (const p of report.problems) lines.push(`PROBLEM: ${p}`)
-  lines.push(report.ok ? 'RESULT: OK' : 'RESULT: FAILED')
+  if (!report.ok) lines.push('RESULT: FAILED')
+  else if (report.skipped.length > 0) lines.push('RESULT: CATALOG OK, ROWS NOT COMPARED (not a full match)')
+  else lines.push('RESULT: OK')
   return lines.join('\n')
 }

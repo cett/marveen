@@ -8,7 +8,10 @@
 //     A): each one red;
 //   - partitions: a month boundary (December on A, January on B) is the same, an extra partition on B is red;
 //   - the reading is read-only, the command line keeps the password out of its output, and a wrong password is reported
-//     without the password or the URL.
+//     without the password or the URL;
+//   - catalog-only (--catalog-only): a role with no SELECT on any table compares the catalogs and reads no row; its run
+//     is not a full match (exit 3); a role without the sequence SELECT is refused; the raw password (not the URL form)
+//     is in no output.
 // Every control runs on its own copy of B, so one control cannot hide another.
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -23,6 +26,8 @@ import { adminQuery, cloneDb, createChainDb, dropAll, withDatabase } from './pg-
 const ADMIN = pgTestUrl()
 const REAL_PASSWORD = decodeURIComponent(new URL(ADMIN).password)
 const made: string[] = []
+// Roles made by the catalog-only cells (cluster-wide): dropped after the databases, so no grant of theirs is left behind.
+const probeRoles: string[] = []
 
 const q = (ident: string): string => `"${ident.replace(/"/g, '""')}"`
 const at = (db: string): string => withDatabase(ADMIN, db)
@@ -69,6 +74,15 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await dropAll(ADMIN, made)
+  for (const role of probeRoles) {
+    const c = new pg.Client({ connectionString: ADMIN })
+    await c.connect()
+    try {
+      await c.query(`DROP ROLE IF EXISTS "${role.replace(/"/g, '""')}"`)
+    } finally {
+      await c.end()
+    }
+  }
 }, 60_000)
 
 /** A fresh copy of B for one control. The copy is the test's own; it is dropped with the others. */
@@ -454,5 +468,151 @@ describe('reading and the command line', () => {
     expect(r.stdout).toContain('RESULT: OK')
     expect(out).not.toContain(`:${REAL_PASSWORD}@`)
     expect(out).not.toContain(ADMIN)
+  }, 120_000)
+})
+
+// The catalog-only switch: a role with no SELECT on any TABLE compares the catalogs and reads no table row. The sequence
+// positions are read too (pg_sequence_last_value), which needs SELECT on the SEQUENCES: the probe gets that, and a second
+// role without it must be refused loudly, not skipped. The probe's password is NOT its name, so the bare password is a
+// real leak check here (the CI user and password are both "postgres", which is why the older checks look for the URL
+// form only).
+describe('catalog-only switch: no row of a user table is read', () => {
+  const PROBE = `catcmp_probe_${process.pid}`
+  const NOSEQ = `catcmp_noseq_${process.pid}`
+  const PROBE_PW = 'catcmp-raw-pw-9d1'
+  const probeUrl = (db: string, role: string = PROBE): string => {
+    const u = new URL(withDatabase(ADMIN, db))
+    u.username = role
+    u.password = PROBE_PW
+    return u.toString()
+  }
+
+  beforeAll(async () => {
+    const c = new pg.Client({ connectionString: ADMIN })
+    await c.connect()
+    try {
+      await c.query(`CREATE ROLE ${q(PROBE)} LOGIN PASSWORD '${PROBE_PW}' NOSUPERUSER NOBYPASSRLS`)
+      await c.query(`CREATE ROLE ${q(NOSEQ)} LOGIN PASSWORD '${PROBE_PW}' NOSUPERUSER NOBYPASSRLS`)
+    } finally {
+      await c.end()
+    }
+    probeRoles.push(PROBE, NOSEQ)
+    // sequence SELECT only, for PROBE, on both databases; no table grant of any kind
+    for (const db of [A, B]) {
+      await adminQuery(ADMIN, db, `GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO ${q(PROBE)}`)
+    }
+  }, 60_000)
+
+  it('the premise: the probe role has no SELECT on any table of A, and A has tables', async () => {
+    const [r] = await adminQuery<{ tables: number; selectable: number }>(
+      ADMIN,
+      A,
+      `SELECT count(*)::int AS tables,
+              count(*) FILTER (WHERE has_table_privilege($1, c.oid, 'SELECT'))::int AS selectable
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`,
+      [PROBE],
+    )
+    expect(r!.tables).toBeGreaterThan(0)
+    expect(r!.selectable).toBe(0)
+  })
+
+  it('without the switch the same role is refused: a full run would have to read rows, and it cannot', async () => {
+    let message = ''
+    try {
+      await compareDatabases(probeUrl(A), probeUrl(B))
+    } catch (err) {
+      message = (err as Error).message
+    }
+    // Either refusal is a table-row read that the role cannot do: "permission denied for table" (no SELECT) or, where a
+    // table has a row policy, row_security = off's "query would be affected by row-level security policy".
+    expect(message).toMatch(/permission denied for table|row-level security policy/)
+  })
+
+  it('catalog-only as the probe: the catalogs are the same, seed-rows is skipped, and no row is read', async () => {
+    const c = await compareDatabases(probeUrl(A), probeUrl(B), { catalogOnly: true })
+    expect(c.report.problems).toEqual([])
+    expect(c.report.ok).toBe(true)
+    expect(c.report.skipped).toEqual(['seed-rows'])
+    expect(c.report.sections.find((s) => s.section === 'seed-rows')!.skipped).toBe(true)
+    expect(c.notesA.catalogOnly).toBe(true)
+    expect(c.notesA.seedTables).toBe(0)
+    expect(c.notesA.seedRows).toBe(0)
+    expect(c.notesB.seedRows).toBe(0)
+    expect(c.readOnlyA).toBe('on')
+    expect(c.readOnlyB).toBe('on')
+  })
+
+  it('catalog-only with no SELECT on the sequences is REFUSED (a loud error), not a silent skip of the positions', async () => {
+    let message = ''
+    try {
+      await compareDatabases(probeUrl(A, NOSEQ), probeUrl(B, NOSEQ), { catalogOnly: true })
+    } catch (err) {
+      message = (err as Error).message
+    }
+    expect(message).toMatch(/permission denied for sequence/)
+  })
+
+  it('catalog-only still catches a catalog difference: a policy removed from a copy of B is red', async () => {
+    const b = await copyOfB('ctl-co-policy')
+    const [pol] = await adminQuery<{ t: string; p: string }>(
+      ADMIN,
+      b,
+      `SELECT tablename AS t, policyname AS p FROM pg_policies WHERE schemaname = 'public' ORDER BY 1, 2 LIMIT 1`,
+    )
+    await runOn(b, `DROP POLICY ${q(pol!.p)} ON ${q(pol!.t)}`)
+    const c = await compareDatabases(probeUrl(A), probeUrl(b), { catalogOnly: true })
+    expect(c.report.ok).toBe(false)
+    expect(onlyA(c.report, 'policies')).toEqual([`policy public.${pol!.t}.${pol!.p}`])
+  })
+
+  it('the command line, catalog-only as the probe: exit 3, not a full match, no raw password, no URL', () => {
+    const script = fileURLToPath(new URL('../pg-catalog-compare.ts', import.meta.url))
+    const r = spawnSync('npx', ['tsx', script, '--catalog-only'], {
+      env: { ...process.env, CATALOG_COMPARE_A_URL: probeUrl(A), CATALOG_COMPARE_B_URL: probeUrl(B) },
+      encoding: 'utf-8',
+      timeout: 120_000,
+    })
+    const out = `${r.stdout}\n${r.stderr}`
+    expect(r.status, out).toBe(3)
+    expect(r.stdout).toContain('RESULT: CATALOG OK, ROWS NOT COMPARED (not a full match)')
+    expect(r.stdout).not.toContain('RESULT: OK')
+    expect(r.stdout).toMatch(/seed-rows\s+SKIPPED/)
+    expect(out).not.toContain(PROBE_PW)
+    expect(out).not.toContain(`:${PROBE_PW}@`)
+    expect(out).not.toContain(probeUrl(A))
+  }, 120_000)
+
+  it('a failing connection with the RIGHT raw password: the password, bare or in URL form, is in no message', async () => {
+    // the password is correct; the database name is not, so the connection fails after the URL was built
+    const missing = new URL(probeUrl(A))
+    missing.pathname = `/catcmp_no_such_db_${process.pid}`
+    const missingUrl = missing.toString()
+    let message = ''
+    try {
+      await compareDatabases(missingUrl, probeUrl(B), { catalogOnly: true })
+    } catch (err) {
+      message = (err as Error).message
+    }
+    expect(message.length).toBeGreaterThan(0)
+    expect(message).not.toContain(PROBE_PW)
+    expect(message).not.toContain(missingUrl)
+    expect(message).not.toContain(`:${PROBE_PW}@`)
+  })
+
+  it('the command line on that failure: exit 2, and neither the raw password nor the URL is printed', () => {
+    const missing = new URL(probeUrl(A))
+    missing.pathname = `/catcmp_no_such_db_${process.pid}`
+    const missingUrl = missing.toString()
+    const script = fileURLToPath(new URL('../pg-catalog-compare.ts', import.meta.url))
+    const r = spawnSync('npx', ['tsx', script, '--catalog-only'], {
+      env: { ...process.env, CATALOG_COMPARE_A_URL: missingUrl, CATALOG_COMPARE_B_URL: probeUrl(B) },
+      encoding: 'utf-8',
+      timeout: 120_000,
+    })
+    const out = `${r.stdout}\n${r.stderr}`
+    expect(r.status, out).toBe(2)
+    expect(out).not.toContain(PROBE_PW)
+    expect(out).not.toContain(missingUrl)
   }, 120_000)
 })

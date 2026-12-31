@@ -3,8 +3,13 @@
 //   CATALOG_COMPARE_A_URL=postgres://... CATALOG_COMPARE_B_URL=postgres://... npx tsx scripts/pg-catalog-compare.ts
 //
 // Exit codes: 0 same (or only declared renames), 1 a difference or a problem, 2 usage, a bad rename map or a connection
-// error. The connection strings come from the environment only: they are never printed, never put on a command line, and
+// error, 3 catalog-only run with the catalogs the same: the rows were NOT compared, so it is not a full match.
+// The connection strings come from the environment only: they are never printed, never put on a command line, and
 // any error text is redacted (see queries.ts). Both databases are read in READ ONLY transactions.
+//
+// --catalog-only: the catalogs are compared, no row of any table is read (no SELECT on user tables is needed). The
+// seed-rows section is reported as skipped and the run is never a full match. Use it before a comparison of a LIVE
+// database (seed-rows reads every row into memory).
 //
 // CATALOG_COMPARE_RENAMES: the rename map file (default scripts/pg-catalog-compare/rename-map.json).
 import { readFileSync } from 'node:fs'
@@ -23,12 +28,18 @@ export interface Comparison {
   readOnlyB: string
 }
 
+/** A run's options: the comparison options, plus the catalog-only switch (no row of any table is read). */
+export interface CompareRun extends CompareOptions {
+  catalogOnly?: boolean
+}
+
 /** Reads both databases (A first, then B) and compares them. Throws a redacted error when a database cannot be read. */
-export async function compareDatabases(urlA: string, urlB: string, opts: CompareOptions = {}): Promise<Comparison> {
-  const a = await readDatabase(urlA)
-  const b = await readDatabase(urlB)
+export async function compareDatabases(urlA: string, urlB: string, run: CompareRun = {}): Promise<Comparison> {
+  const { catalogOnly = false, ...opts } = run
+  const a = await readDatabase(urlA, { catalogOnly })
+  const b = await readDatabase(urlB, { catalogOnly })
   return {
-    report: compareSnapshots(a.reading, b.reading, opts),
+    report: compareSnapshots(a.reading, b.reading, { ...opts, skipped: catalogOnly ? ['seed-rows'] : [] }),
     notesA: a.notes,
     notesB: b.notes,
     readOnlyA: a.transactionReadOnly,
@@ -37,6 +48,7 @@ export async function compareDatabases(urlA: string, urlB: string, opts: Compare
 }
 
 function notesText(label: string, n: ReadingNotes): string {
+  if (n.catalogOnly) return `${label}: catalog-only: no row of any table was read (seed-rows skipped)`
   return `${label}: rule T1, time columns normalized (NULL, 0 or set) in seed-rows: ${n.timeColumnsNormalized.length}; ` +
     `partition children (compared by rule P1 in partitions only): ${n.partitionChildren}; ` +
     `tables read for seed-rows: ${n.seedTables}, rows: ${n.seedRows}`
@@ -49,6 +61,7 @@ async function main(): Promise<number> {
     console.error('usage: set CATALOG_COMPARE_A_URL and CATALOG_COMPARE_B_URL (connection strings, never printed)')
     return 2
   }
+  const catalogOnly = process.argv.slice(2).includes('--catalog-only')
   const mapPath = process.env.CATALOG_COMPARE_RENAMES || DEFAULT_RENAME_MAP
   let declared
   try {
@@ -58,12 +71,13 @@ async function main(): Promise<number> {
     return 2
   }
   try {
-    const c = await compareDatabases(urlA, urlB, { renames: declared.renames, replacements: declared.replacements })
+    const c = await compareDatabases(urlA, urlB, { renames: declared.renames, replacements: declared.replacements, catalogOnly })
     console.log(formatReport(c.report))
     console.log(notesText('A', c.notesA))
     console.log(notesText('B', c.notesB))
     console.log(`read-only transactions: A=${c.readOnlyA} B=${c.readOnlyB}`)
-    return c.report.ok ? 0 : 1
+    if (!c.report.ok) return 1
+    return c.report.skipped.length > 0 ? 3 : 0
   } catch (err) {
     console.error((err as Error).message)
     return 2

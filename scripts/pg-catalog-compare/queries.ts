@@ -308,6 +308,16 @@ export interface ReadingNotes {
   seedTables: number
   /** rows read for `seed-rows`, all tables together (per-table counts are not printed: the content is not shown) */
   seedRows: number
+  /** catalog-only run: no row of any user table was read, `seed-rows` is skipped (not compared) */
+  catalogOnly: boolean
+}
+
+export interface ReadOptions {
+  /**
+   * Catalog-only: the catalogs are read, no row of any table is. The seed-rows section is not read at all, so the run
+   * does not need SELECT on any user table, and its result is not a full match (the compare reports it as skipped).
+   */
+  catalogOnly?: boolean
 }
 
 export interface DatabaseReading {
@@ -358,7 +368,8 @@ function redacted(err: unknown, connectionString: string): Error {
  * Reads every section of one database. The connection string is used for the connection only, and the error text of any
  * failure is redacted (password and URL removed).
  */
-export async function readDatabase(connectionString: string): Promise<DatabaseReading> {
+export async function readDatabase(connectionString: string, opts: ReadOptions = {}): Promise<DatabaseReading> {
+  const catalogOnly = opts.catalogOnly === true
   const client = new pg.Client({ connectionString })
   try {
     await client.connect()
@@ -387,18 +398,26 @@ export async function readDatabase(connectionString: string): Promise<DatabaseRe
     // only a hash of each row (formatReport), so the row content is not printed.
     const normalized: string[] = []
     const seedRows: CatalogRow[] = []
-    const tables = await client.query<{ s: string; t: string; oid: string; k: string }>(SQL_TABLES_FOR_SEEDS)
-    for (const tbl of tables.rows) {
-      const ts = await client.query<{ col: string }>(SQL_TIME_COLUMNS, [tbl.oid])
-      const cols = ts.rows.map((r) => r.col)
-      for (const col of cols) normalized.push(`${tbl.s}.${tbl.t}.${col}`)
-      // a partitioned parent is read with its children's rows (plain FROM), a plain table without its inheritance children (ONLY)
-      const from = tbl.k === 'p' ? `${q(tbl.s)}.${q(tbl.t)}` : `ONLY ${q(tbl.s)}.${q(tbl.t)}`
-      const rowJson = cols.length === 0 ? 'to_jsonb(x)' : `(to_jsonb(x) || jsonb_build_object(${cols.map((c) => `'${c.replace(/'/g, "''")}', ${timeColumnValueSql(c)}`).join(', ')}))`
-      const rows = await client.query<{ r: string }>(`SELECT ${rowJson}::text AS r FROM ${from} AS x`)
-      for (const r of rows.rows) seedRows.push({ key: `seed ${tbl.s}.${tbl.t}`, value: r.r })
+    let seedTables = 0
+    if (catalogOnly) {
+      // Catalog-only: no table is queried for its rows, so no SELECT on any user table is needed. The section stays
+      // empty here and the compare marks it as skipped; it is never reported as an empty-but-matching section.
+      reading['seed-rows'] = []
+    } else {
+      const tables = await client.query<{ s: string; t: string; oid: string; k: string }>(SQL_TABLES_FOR_SEEDS)
+      seedTables = tables.rows.length
+      for (const tbl of tables.rows) {
+        const ts = await client.query<{ col: string }>(SQL_TIME_COLUMNS, [tbl.oid])
+        const cols = ts.rows.map((r) => r.col)
+        for (const col of cols) normalized.push(`${tbl.s}.${tbl.t}.${col}`)
+        // a partitioned parent is read with its children's rows (plain FROM), a plain table without its inheritance children (ONLY)
+        const from = tbl.k === 'p' ? `${q(tbl.s)}.${q(tbl.t)}` : `ONLY ${q(tbl.s)}.${q(tbl.t)}`
+        const rowJson = cols.length === 0 ? 'to_jsonb(x)' : `(to_jsonb(x) || jsonb_build_object(${cols.map((c) => `'${c.replace(/'/g, "''")}', ${timeColumnValueSql(c)}`).join(', ')}))`
+        const rows = await client.query<{ r: string }>(`SELECT ${rowJson}::text AS r FROM ${from} AS x`)
+        for (const r of rows.rows) seedRows.push({ key: `seed ${tbl.s}.${tbl.t}`, value: r.r })
+      }
+      reading['seed-rows'] = seedRows
     }
-    reading['seed-rows'] = seedRows
 
     const children = await client.query<{ n: string }>(SQL_CHILD_COUNT)
     await client.query('ROLLBACK')
@@ -408,8 +427,9 @@ export async function readDatabase(connectionString: string): Promise<DatabaseRe
       notes: {
         timeColumnsNormalized: normalized.sort(),
         partitionChildren: Number(children.rows[0]?.n ?? 0),
-        seedTables: tables.rows.length,
+        seedTables,
         seedRows: seedRows.length,
+        catalogOnly,
       },
     }
   } catch (err) {
