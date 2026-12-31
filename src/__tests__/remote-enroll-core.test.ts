@@ -3,6 +3,7 @@ import {
   validatePublicKeyLine,
   buildRestrictedLine,
   mergeAuthorizedKeys,
+  removeAuthorizedKey,
   parseHostKeyPub,
   buildBundle,
   encodeBundle,
@@ -44,8 +45,19 @@ describe('validatePublicKeyLine', () => {
     const parsed = validatePublicKeyLine(VALID_LINE)
     expect(parsed.keyType).toBe('ssh-ed25519')
     expect(parsed.base64).toBe(B64)
-    expect(parsed.comment).toBe(`marveen-remote:${UUID}`)
+    // Input carries the legacy prefix; the WRITTEN comment is the new one.
+    expect(parsed.comment).toBe(`fleet-remote:${UUID}`)
     expect(parsed.installId).toBe(UUID)
+  })
+
+  it('accepts a line already carrying the new fleet-remote: prefix', () => {
+    const parsed = validatePublicKeyLine(`ssh-ed25519 ${B64} fleet-remote:${UUID}`)
+    expect(parsed.comment).toBe(`fleet-remote:${UUID}`)
+    expect(parsed.installId).toBe(UUID)
+  })
+
+  it('refuses an unknown prefix even when the uuid is valid', () => {
+    expect(() => validatePublicKeyLine(`ssh-ed25519 ${B64} other-remote:${UUID}`)).toThrow(RemoteEnrollError)
   })
 
   it('tolerates surrounding whitespace', () => {
@@ -121,7 +133,7 @@ describe('buildRestrictedLine', () => {
     const parsed = validatePublicKeyLine(VALID_LINE)
     const line = buildRestrictedLine(parsed)
     expect(line).toBe(
-      `restrict,port-forwarding,permitopen="127.0.0.1:3420",command="/bin/false" ssh-ed25519 ${B64} marveen-remote:${UUID}`,
+      `restrict,port-forwarding,permitopen="127.0.0.1:3420",command="/bin/false" ssh-ed25519 ${B64} fleet-remote:${UUID}`,
     )
     // Sanity: options segment is exactly as specified.
     expect(line.startsWith(RESTRICT_OPTIONS + ' ')).toBe(true)
@@ -133,7 +145,7 @@ describe('buildRestrictedLine', () => {
     const parsed = validatePublicKeyLine(VALID_LINE)
     const line = buildRestrictedLine(parsed, 3421)
     expect(line).toBe(
-      `restrict,port-forwarding,permitopen="127.0.0.1:3421",command="/bin/false" ssh-ed25519 ${B64} marveen-remote:${UUID}`,
+      `restrict,port-forwarding,permitopen="127.0.0.1:3421",command="/bin/false" ssh-ed25519 ${B64} fleet-remote:${UUID}`,
     )
     // Security narrowing preserved: exactly one loopback port, no wildcard/range,
     // restrict + forced command intact.
@@ -181,6 +193,28 @@ describe('mergeAuthorizedKeys', () => {
     expect(content).not.toContain('OLDKEY')
   })
 
+  it('a legacy-prefixed line for the same id is written over with the new prefix, never duplicated', () => {
+    const legacy = `restrict ssh-ed25519 OLDKEY marveen-remote:${UUID}`
+    const { content, action } = mergeAuthorizedKeys(`${legacy}\n`, restricted, UUID)
+    expect(action).toBe('replaced')
+    expect(content).toBe(`${restricted}\n`)
+    expect(content.split(`:${UUID}`).length - 1).toBe(1)
+  })
+
+  it('re-enrolling a NEW-prefix line also replaces it (no duplicate)', () => {
+    const written = `restrict ssh-ed25519 OLDKEY fleet-remote:${UUID}`
+    const { content, action } = mergeAuthorizedKeys(`${written}\n`, restricted, UUID)
+    expect(action).toBe('replaced')
+    expect(content).toBe(`${restricted}\n`)
+  })
+
+  it('an id that only shares a prefix string with another id is not matched', () => {
+    const other = `restrict ssh-ed25519 KEEP marveen-remote:${UUID}0`
+    const { action, content } = mergeAuthorizedKeys(`${other}\n`, restricted, UUID)
+    expect(action).toBe('added')
+    expect(content).toBe(`${other}\n${restricted}\n`)
+  })
+
   it('handles content without a trailing newline', () => {
     const existing = 'ssh-rsa AAAA someone@host'
     const { content } = mergeAuthorizedKeys(existing, restricted, UUID)
@@ -192,6 +226,39 @@ describe('mergeAuthorizedKeys', () => {
     const { content } = mergeAuthorizedKeys(existing, restricted, UUID)
     expect(content).toBe(existing + restricted + '\n')
   })
+})
+
+describe('removeAuthorizedKey (both prefixes)', () => {
+  const restricted = buildRestrictedLine(validatePublicKeyLine(VALID_LINE))
+
+  it('removes a legacy marveen-remote: line for the id', () => {
+    const legacy = `restrict ssh-ed25519 OLDKEY marveen-remote:${UUID}`
+    const { content, removed } = removeAuthorizedKey(`ssh-rsa AAAA keep\n${legacy}\n`, UUID)
+    expect(removed).toBe(true)
+    expect(content).toBe('ssh-rsa AAAA keep\n')
+  })
+
+  it('removes a fleet-remote: line for the id', () => {
+    const { content, removed } = removeAuthorizedKey(`${restricted}\n`, UUID)
+    expect(removed).toBe(true)
+    expect(content).toBe('')
+  })
+
+  it('reports removed:false when no line of either prefix carries the id', () => {
+    const otherId = '11111111-2222-4333-8444-555555555555'
+    const existing = `restrict ssh-ed25519 KEEP marveen-remote:${otherId}\n`
+    const { content, removed } = removeAuthorizedKey(existing, UUID)
+    expect(removed).toBe(false)
+    expect(content).toBe(existing)
+  })
+
+  it('removes every line of the id when a legacy and a new one both exist (leftover included)', () => {
+    const legacy = `restrict ssh-ed25519 OLD marveen-remote:${UUID}`
+    const { content, removed } = removeAuthorizedKey(`${legacy}\n${restricted}\n`, UUID)
+    expect(removed).toBe(true)
+    expect(content).toBe('')
+  })
+
 })
 
 describe('parseHostKeyPub', () => {
@@ -311,6 +378,34 @@ describe('bundle', () => {
     })
     const json = Buffer.from(encodeBundle(bundle), 'base64').toString('utf8')
     expect(json).not.toContain('dashboardToken')
+  })
+})
+
+describe('bundle format (issued vs readable)', () => {
+  const base: ParsedKey = validatePublicKeyLine(VALID_LINE)
+  const fields = {
+    displayName: 'my-host',
+    host: 'my-host.local',
+    sshPort: 22,
+    sshUser: 'operator',
+    installId: base.installId,
+  }
+
+  it('the ISSUED bundle keeps the pre-rename format tag (the external Bridge is not proven to take the new one)', () => {
+    const decoded = JSON.parse(Buffer.from(encodeBundle(buildBundle(fields)), 'base64').toString('utf8'))
+    expect(decoded.format).toBe('marveen-remote/1')
+  })
+
+  it('reads a bundle tagged with the new fleet-remote/1 format', () => {
+    const raw = { ...buildBundle(fields), format: 'fleet-remote/1' }
+    const encoded = Buffer.from(JSON.stringify(raw), 'utf8').toString('base64')
+    expect(decodeBundle(encoded).format).toBe('fleet-remote/1')
+  })
+
+  it('refuses a bundle with any other format tag', () => {
+    const raw = { ...buildBundle(fields), format: 'someone-else/9' }
+    const encoded = Buffer.from(JSON.stringify(raw), 'utf8').toString('base64')
+    expect(() => decodeBundle(encoded)).toThrow(RemoteEnrollError)
   })
 })
 

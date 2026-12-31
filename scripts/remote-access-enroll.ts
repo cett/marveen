@@ -220,7 +220,7 @@ async function main(): Promise<void> {
     process.stderr.write(`warning: ${w}\n`)
   }
   process.stderr.write(
-    `${result.action === 'replaced' ? 'Replaced' : 'Added'} restricted entry for marveen-remote:${parsed.installId} in ${result.authorizedKeysPath}\n`,
+    `${result.action === 'replaced' ? 'Replaced' : 'Added'} restricted entry for ${parsed.comment} in ${result.authorizedKeysPath}\n`,
   )
 
   process.stderr.write(`host key: ${resolved.source}\n`)

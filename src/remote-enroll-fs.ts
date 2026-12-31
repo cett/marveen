@@ -18,7 +18,13 @@ import {
   chmodSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { mergeAuthorizedKeys, removeAuthorizedKey, type MergeAction } from './remote-enroll-core.js'
+import {
+  isEnrollmentLineFor,
+  mergeAuthorizedKeys,
+  removeAuthorizedKey,
+  RemoteEnrollError,
+  type MergeAction,
+} from './remote-enroll-core.js'
 import { homedir } from 'node:os'
 import { logger } from './logger.js'
 
@@ -239,10 +245,12 @@ export interface RemoveEnrolledResult {
 }
 
 /**
- * Remove the marveen-remote:<installId> line from <sshDir>/authorized_keys --
- * the revoke counterpart of enrollAuthorizedKey, under the same lock and
- * atomic-replace discipline. A missing file or missing line reports
- * removed:false (idempotent: revoking twice must not fail).
+ * Remove the enrollment line of <installId> (written or legacy prefix) from
+ * <sshDir>/authorized_keys -- the revoke counterpart of enrollAuthorizedKey,
+ * under the same lock and atomic-replace discipline. A missing file or missing
+ * line reports removed:false (idempotent: revoking twice must not fail). After
+ * the write the file is read back: if the line is still there, the revoke
+ * throws and never reports success.
  */
 export async function removeEnrolledKey(opts: RemoveEnrolledOptions): Promise<RemoveEnrolledResult> {
   const {
@@ -263,7 +271,13 @@ export async function removeEnrolledKey(opts: RemoveEnrolledOptions): Promise<Re
     if (!existsSync(authPath)) return { removed: false, authorizedKeysPath: authPath }
     const existing = readFileSync(authPath, 'utf8')
     const { content, removed } = removeAuthorizedKey(existing, installId)
-    if (removed) writeAtomic(sshDir, authPath, content)
+    if (removed) {
+      writeAtomic(sshDir, authPath, content)
+      const after = readFileSync(authPath, 'utf8')
+      if (after.split('\n').some((line) => isEnrollmentLineFor(line, installId))) {
+        throw new RemoteEnrollError('revoke failed: the key line is still in authorized_keys')
+      }
+    }
     return { removed, authorizedKeysPath: authPath }
   } finally {
     releaseLock(fd, lockPath)

@@ -12,7 +12,8 @@
 // shared token keep working unchanged (backward compatibility is not
 // negotiable); they simply do not gain per-device revocation.
 //
-// Re-pairing the same device (same marveen-remote:<uuid>) REPLACES both sides:
+// Re-pairing the same device (same <uuid>, under fleet-remote: or the legacy
+// marveen-remote: prefix) REPLACES both sides:
 // the authorized_keys line (merge-by-id, existing behavior) and the device key
 // (the old row is revoked, a fresh key is minted) -- so a device never
 // accumulates keys.
@@ -41,7 +42,7 @@ import { createDeviceKey, revokeDeviceKey, revokeEarlierDeviceKeys } from './aut
 export { RemoteEnrollError }
 
 export interface BridgeEnrollInput {
-  /** The pasted `ssh-ed25519 <base64> marveen-remote:<uuid>` line. */
+  /** The pasted `ssh-ed25519 <base64> fleet-remote:<uuid>` line (the legacy marveen-remote: prefix is accepted too). */
   keyLine: string
   /** Display name for the device key (shown in the device-key list). */
   name: string
