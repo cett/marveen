@@ -94,8 +94,8 @@ describe('the shipped migration: kanban journal triggers on the real schema', ()
     const installed = async (fn: string) =>
       ((await dbx.get('SELECT prosrc FROM pg_proc WHERE proname = ?', fn)) as { prosrc: string }).prosrc
     const chars = TRIGGER_CHARS.join('')
-    expect(await installed('marveen_homoglyph_kanban_comments_ai')).toContain(`IF NEW.content ~ '[${chars}]' THEN`)
-    expect(await installed('marveen_homoglyph_kanban_cards_ai')).toContain(`IF NEW.title ~ '[${chars}]' THEN`)
+    expect(await installed('fleet_homoglyph_kanban_comments_ai')).toContain(`IF NEW.content ~ '[${chars}]' THEN`)
+    expect(await installed('fleet_homoglyph_kanban_cards_ai')).toContain(`IF NEW.title ~ '[${chars}]' THEN`)
     for (const [i, ch] of TRIGGER_CHARS.entries()) {
       const findings = detectHomoglyphs(`x${ch}x`)
       expect(findings, `detector must flag U+${ch.codePointAt(0)?.toString(16)}`).toHaveLength(1)
