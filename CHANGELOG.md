@@ -15,6 +15,11 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 Earlier entries are in the git history of this file.
 
+### Upgrade-only code removed
+
+- The helper installers (keepalive probe, channel coordinator, channel watchdog) no longer remove a job under the old fixed label `com.marveen.<helper>`. If your install has another `SERVICE_ID` and still runs such a job, remove it by hand **before** updating, or the helper can run twice: `launchctl bootout gui/$(id -u)/<old-label>`, then delete `~/Library/LaunchAgents/<old-label>.plist`.
+- The same holds for `npm run setup` and a service under the former `claudeclaw` name (`com.claudeclaw.app`, or the `claudeclaw` systemd user unit): it is no longer retired, and `status` no longer counts it.
+
 ### Telemetry signal names
 
 - **[API]** The OpenTelemetry signal names move from the `marveen.` prefix to `fleet.`, in one switch, with no old names emitted alongside. The metric names, span attributes and log event names change; the resource identity from the earlier change is unchanged. Old -> new:

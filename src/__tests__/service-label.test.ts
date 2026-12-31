@@ -1,10 +1,9 @@
 import { describe, it, expect } from 'vitest'
+import { spawnSync } from 'node:child_process'
 import {
   appServiceLabel,
   launchdStatusPattern,
   systemdStatusUnits,
-  LEGACY_SERVICE_ID,
-  LEGACY_APP_SERVICE_LABEL,
 } from '../config.js'
 
 describe('appServiceLabel derives the standalone-installer service label from SERVICE_ID', () => {
@@ -14,11 +13,6 @@ describe('appServiceLabel derives the standalone-installer service label from SE
 
   it('a branded install names the app service after the brand slug', () => {
     expect(appServiceLabel('acme')).toBe('com.acme.app')
-  })
-
-  it('legacy constants are the original claudeclaw names', () => {
-    expect(LEGACY_SERVICE_ID).toBe('claudeclaw')
-    expect(LEGACY_APP_SERVICE_LABEL).toBe('com.claudeclaw.app')
   })
 })
 
@@ -33,8 +27,8 @@ describe('launchdStatusPattern matches every install shape (fixes the status fal
     expect(re.test('com.marveen.dashboard')).toBe(true)
   })
 
-  it('still matches a legacy claudeclaw unit (upgrade compatibility)', () => {
-    expect(re.test('com.claudeclaw.app')).toBe(true)
+  it('a unit of another id does not count, the pre-rename app unit included', () => {
+    expect(re.test('com.claudeclaw.app')).toBe(false)
   })
 
   it('does NOT count an ancillary com.<id>.* helper as the dashboard running', () => {
@@ -61,25 +55,24 @@ describe('launchdStatusPattern matches every install shape (fixes the status fal
     expect(re.test('com.marveenistnoise')).toBe(false)
   })
 
-  it('a branded install matches its own dashboard/app plus the legacy name, not an unrelated brand', () => {
+  it('a branded install matches its own dashboard/app only', () => {
     const reAcme = new RegExp(launchdStatusPattern('acme'))
     expect(reAcme.test('com.acme.dashboard')).toBe(true)
     expect(reAcme.test('com.acme.app')).toBe(true)
-    expect(reAcme.test('com.claudeclaw.app')).toBe(true)
+    expect(reAcme.test('com.claudeclaw.app')).toBe(false)
     expect(reAcme.test('com.marveen.dashboard')).toBe(false)
+  })
+
+  // The status command feeds the same string to `grep -E`, whose dialect is not the JS one.
+  it('selects the same lines under grep -E', () => {
+    const lines = ['1\t0\tcom.acme.dashboard', '2\t0\tcom.acme.app', '3\t0\tcom.acme.channels', '4\t0\tcom.claudeclaw.app']
+    const r = spawnSync('grep', ['-E', launchdStatusPattern('acme')], { input: lines.join('\n') + '\n', encoding: 'utf-8' })
+    expect(r.stdout).toBe(`${lines[0]}\n${lines[1]}\n`)
   })
 })
 
-describe('systemdStatusUnits probes newest install shape first with a legacy fallback', () => {
-  it('lists dashboard, bare id, then legacy for a default install', () => {
-    expect(systemdStatusUnits('marveen')).toEqual(['marveen-dashboard', 'marveen', 'claudeclaw'])
-  })
-
-  it('lists the branded units with the legacy fallback', () => {
-    expect(systemdStatusUnits('acme')).toEqual(['acme-dashboard', 'acme', 'claudeclaw'])
-  })
-
-  it('deduplicates when the id already equals the legacy id', () => {
-    expect(systemdStatusUnits('claudeclaw')).toEqual(['claudeclaw-dashboard', 'claudeclaw'])
+describe('systemdStatusUnits probes the installer unit first, then the standalone one', () => {
+  it('lists exactly the two units of the id', () => {
+    expect(systemdStatusUnits('acme')).toEqual(['acme-dashboard', 'acme'])
   })
 })

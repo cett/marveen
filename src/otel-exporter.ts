@@ -64,9 +64,9 @@ export const EXPORT_ATTRIBUTE_ALLOWLIST: ReadonlySet<string> = new Set([
   'msg_id', 'from', 'to',
   'schedule', 'schedule_type',
   'model', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_creation_tokens',
-  // Set only on a model.call span whose duration was approximated from transcript timestamps. Stored under the
-  // former name by the hook; ATTRIBUTE_RENAMES exports it under the new one.
-  DURATION_SOURCE_STORED_KEY,
+  // Set only on a model.call span whose duration was approximated from transcript timestamps. The hook still stores it
+  // under the former name, which ATTRIBUTE_RENAMES exports as the new one; the new name is listed ahead of the hook's switch.
+  DURATION_SOURCE_KEY, DURATION_SOURCE_STORED_KEY,
   // http.server spans (src/otel-http.ts): the method, the route TEMPLATE (never the raw path) and the status.
   'http_method', 'http_route', 'http_status',
 ])

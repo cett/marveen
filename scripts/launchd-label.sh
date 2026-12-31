@@ -2,14 +2,12 @@
 # Shared launchd label for the macOS helper installers. Sourced, not run.
 #
 # The main units are com.${SERVICE_ID}.dashboard / .channels (install-macos.sh),
-# and the progress watchdogs follow the same scheme, but the helper installers
-# (keepalive probe, channel coordinator, channel watchdog) wrote a FIXED
-# com.marveen.<name> label. Two installs under one user then shared
-# one plist per helper: the last installer to run pointed it at its own tree, and
-# the other install silently lost its helper. The label now keys off the
-# install's own SERVICE_ID, read from its .env the same way
+# and the progress watchdogs and the other helpers (keepalive probe, channel
+# coordinator, channel watchdog) follow the same scheme: a label shared by two
+# installs under one user would let the last installer take the helper over. The
+# id is read from the install's .env the same way
 # install-telegram-progress-hook.sh does (SERVICE_ID, else MAIN_AGENT_ID, else
-# marveen). On a default install that is still com.marveen.<name>: nothing moves.
+# marveen).
 
 # Read one key from a .env file without sourcing it (sourcing would execute it).
 _launchd_label_read_env() { # <file> <key>
@@ -43,30 +41,11 @@ helper_launchd_label() {
   printf 'com.%s.%s' "$_hll_id" "$2"
 }
 
-# retire_legacy_helper_label <project_dir> <name> <new_label> <plist_dir>
-# One-time migration for a renamed install that still has the old shared
-# com.marveen.<name> job. It is retired ONLY when that plist points at THIS
-# install (its WorkingDirectory is <project_dir>): a com.marveen.<name> job that
-# belongs to another install on the same host is left alone.
-retire_legacy_helper_label() {
-  _rhl_old="com.marveen.$2"
-  [ "$3" = "$_rhl_old" ] && return 0
-  _rhl_plist="$4/$_rhl_old.plist"
-  [ -f "$_rhl_plist" ] || return 0
-  grep -qF "<string>$1</string>" "$_rhl_plist" || return 0
-  launchctl bootout "gui/$(id -u)/$_rhl_old" >/dev/null 2>&1 \
-    || launchctl unload "$_rhl_plist" >/dev/null 2>&1 \
-    || true
-  rm -f "$_rhl_plist"
-  echo "  Régi, közös launchd-címke kivezetve: $_rhl_old (ennek a telepítésnek most: $3)"
-}
-
 # retire_foreign_service_plists <own_label> <name> <project_dir> <plist_dir> <legacy_script>
 # Retires com.<other-id>.<name> jobs that are leftovers of THIS install, e.g.
 # after the main agent was renamed (old id -> new id) and the installer was
 # re-run: the new com.<new-id>.<name> job is written, but nothing removed the
 # old-id one, so the daemon ran twice with no lock between the two copies.
-# (retire_legacy_helper_label above only knows the literal com.marveen.<name>.)
 #
 # A foreign-id plist is retired ONLY when it demonstrably is ours, i.e. it
 # references this install's tree (<project_dir>, as an exact value or a path
