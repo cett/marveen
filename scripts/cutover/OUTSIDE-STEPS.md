@@ -5,12 +5,13 @@ part: the order, the commands, and the way back from each state.
 
 Rules for every command here:
 
-- No password goes on a command line or into `PGPASSWORD`. `psql` asks for it, or reads the passfile.
+- No password goes on a command line or into `PGPASSWORD`. `psql` asks for it, or reads the passfile. The two Node
+  commands of step 7 cannot ask: they read the passfile.
 - Passfiles and `.env` are edited in an editor, mode `0600`. No script opens them.
 - Rehearsals never run against the live cluster: roles are cluster wide, a rename there renames the live roles.
 
-`<target>` below stands for `--host <host> --port <port> --superuser <superuser>`. The superuser is none of the four
-renamed roles.
+`<target>` below stands for `--host <host> --port <port> --superuser <superuser>`, and `<psql target>` for
+`-h <host> -p <port> -U <superuser>`. The superuser is none of the four renamed roles.
 
 ## Where am I
 
@@ -39,7 +40,13 @@ A connection lost during `convert` or `revert` is resolved the same way: run `pr
 
 ## Forward
 
-1. Dry run, then the real run. The dry run runs everything and rolls back, but takes real locks: window only.
+1. First record the sequence positions: step 7 compares against this list, and after the conversion it is too late.
+
+   ```bash
+   psql -X -A -t -v ON_ERROR_STOP=1 <psql target> -d marveen -f scripts/cutover/sequences.sql > <backup folder>/sequences-before.txt
+   ```
+
+   Then the dry run and the real run. The dry run runs everything and rolls back, but takes real locks: window only.
 
    ```bash
    bash scripts/cutover/cutover.sh convert <target> --database marveen --system-id <id>
@@ -61,33 +68,59 @@ A connection lost during `convert` or `revert` is resolved the same way: run `pr
    `SELECT line_number, error FROM pg_hba_file_rules WHERE error IS NOT NULL;` must return nothing.
 4. New passfiles with the new role and database names. Keep the old files. The passwords do not change.
 5. `.env`: keep a copy, then change the database URLs and keys.
-6. One login per role with the passfile; all of them must succeed (skip the last one when there is no drill role):
+6. One login per role with a passfile; all of them must succeed (skip the last one when there is no drill role).
+
+   The superuser, `fleet_owner` and `fleet_app` have no permanent passfile line (`docs/pg-provisioning.md`,
+   "Passwords"). Make a window passfile for them in an editor, mode `0600`, one line each
+   (`<host>:<port>:*:<role>:<password>`), and point the shell at it. It is deleted at the end of step 7.
 
    ```bash
+   export PGPASSFILE=<window passfile>
    psql -w -h <host> -p <port> -U fleet_owner  -d fleet    -c 'SELECT current_user'
    psql -w -h <host> -p <port> -U fleet_app    -d fleet    -c 'SELECT current_user'
    psql -w -h <host> -p <port> -U fleet_backup -d fleet    -c 'SELECT current_user'
    psql -w -h <host> -p <port> -U fleet_drill  -d postgres -c 'SELECT current_user'
    ```
 
-   The drill role reads its own passfile (`PGPASSFILE=<file>` in front of its line).
-7. Proof (GO needs it). Make `fleet_ref` on the same cluster as `docs/pg-provisioning.md` says (database, extensions,
-   the baseline as `fleet_owner`, the backup grants), then compare. The two connection strings come from the
-   environment, without a password (the passfile holds it):
+   `fleet_backup` and `fleet_drill` read their own passfiles (`PGPASSFILE=<file>` in front of their lines).
+7. Proof (GO needs it). Run from the cutover checkout, in the shell of step 6. Both rehearsals run the same three
+   files and the same two Node commands.
+
+   First the sequence positions, which the compare below leaves out. `SAME` must be printed:
 
    ```bash
-   CATALOG_COMPARE_A_URL=<fleet> CATALOG_COMPARE_B_URL=<fleet_ref> \
-   CATALOG_COMPARE_RENAMES=scripts/__tests__/pg-catalog-compare.empty-map.json \
-     npx tsx scripts/pg-catalog-compare.ts --catalog-only --ignore-sequence-positions
+   psql -X -A -t -v ON_ERROR_STOP=1 <psql target> -d fleet -f scripts/cutover/sequences.sql > <backup folder>/sequences-after.txt
+   test -s <backup folder>/sequences-before.txt && diff <backup folder>/sequences-before.txt <backup folder>/sequences-after.txt && echo SAME
    ```
 
-   Pass is exit 3 **and** both of these in the report: the line
-   `RESULT: CATALOG OK, ROWS NOT COMPARED, SEQUENCE POSITIONS NOT COMPARED (not a full match)` and the list that
-   starts `SEQUENCE POSITIONS NOT COMPARED (--ignore-sequence-positions):`. Anything else is a NO-GO. The positions that the switch leaves out are checked on their own: this
-   list is the same before and after the conversion. Then drop `fleet_ref`.
+   Then a fresh installation beside the converted database: the database and its extensions, the baseline as
+   `fleet_owner`, the backup grants. Each command must succeed before the next one.
 
-   ```sql
-   SELECT schemaname, sequencename, last_value FROM pg_sequences ORDER BY 1, 2;
+   ```bash
+   psql -X -v ON_ERROR_STOP=1 <psql target> -d postgres -f scripts/cutover/reference-create.sql
+   CUTOVER_REFERENCE_URL=postgres://fleet_owner@<host>:<port>/fleet_ref npx tsx scripts/cutover/reference-baseline.ts src/migrations-pg
+   psql -X -v ON_ERROR_STOP=1 <psql target> -d fleet_ref -f scripts/cutover/reference-grants.sql
+   ```
+
+   Then the compare. Both URLs use the superuser, without a password. A Node deprecation warning about `pgpass`, here
+   or above, is not a failure:
+
+   ```bash
+   CATALOG_COMPARE_A_URL=postgres://<superuser>@<host>:<port>/fleet \
+   CATALOG_COMPARE_B_URL=postgres://<superuser>@<host>:<port>/fleet_ref \
+   CATALOG_COMPARE_RENAMES=scripts/__tests__/pg-catalog-compare.empty-map.json \
+     npx tsx scripts/pg-catalog-compare.ts --catalog-only --ignore-sequence-positions; echo "exit $?"
+   ```
+
+   Pass is `exit 3` **and** both of these in the report: the line
+   `RESULT: CATALOG OK, ROWS NOT COMPARED, SEQUENCE POSITIONS NOT COMPARED (not a full match)` and the list that
+   starts `SEQUENCE POSITIONS NOT COMPARED (--ignore-sequence-positions):`. Anything else is a NO-GO.
+
+   Then drop the reference database, delete the window passfile and clear the variable:
+
+   ```bash
+   psql -X -v ON_ERROR_STOP=1 <psql target> -d postgres -c 'DROP DATABASE fleet_ref'
+   rm <window passfile> && unset PGPASSFILE
    ```
 
 ## Way back: reverse rename (keeps the data)

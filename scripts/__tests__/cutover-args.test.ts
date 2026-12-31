@@ -71,6 +71,48 @@ describe('the names the SQL guards use', () => {
   })
 })
 
+// Step 7's baseline script, before it connects anywhere; the database it accepts is a cell of rehearsal.sh.
+describe('reference-baseline.ts refuses before it connects', () => {
+  const baseline = (env: Record<string, string>, args: string[] = ['src/migrations-pg']) => {
+    const res = spawnSync(join(repo, 'node_modules', '.bin', 'tsx'), [join(repo, 'scripts', 'cutover', 'reference-baseline.ts'), ...args], {
+      cwd: repo,
+      encoding: 'utf-8',
+      env: { PATH: process.env.PATH ?? '', HOME: root, ...env },
+    })
+    return { status: res.status, out: `${res.stdout}${res.stderr}` }
+  }
+  const URL_OK = 'postgres://owner@db.invalid:5999/fleet_ref'
+
+  it('without the directory of the migration files', () => {
+    const res = baseline({ CUTOVER_REFERENCE_URL: URL_OK }, [])
+    expect(res.status).toBe(2)
+    expect(res.out).toContain('is the one argument')
+  })
+
+  it('without the URL', () => {
+    const res = baseline({})
+    expect(res.status).toBe(2)
+    expect(res.out).toContain('CUTOVER_REFERENCE_URL is not set')
+  })
+
+  it.each([
+    'postgres://owner:invented-secret@db.invalid:5999/fleet_ref',
+    'postgres://owner@db.invalid:5999/fleet_ref?password=invented-secret',
+  ])('a password in the URL, without echoing it: %s', (url) => {
+    const res = baseline({ CUTOVER_REFERENCE_URL: url })
+    expect(res.status).toBe(2)
+    expect(res.out).toContain('a password does not go into the URL')
+    expect(res.out).not.toContain('invented-secret')
+  })
+
+  it('a text that is not a URL, without echoing it', () => {
+    const res = baseline({ CUTOVER_REFERENCE_URL: 'host=db.invalid password=invented-secret' })
+    expect(res.status).toBe(2)
+    expect(res.out).toContain('is not a URL')
+    expect(res.out).not.toContain('invented-secret')
+  })
+})
+
 describe('cutover.sh refuses before it calls psql', () => {
   it.each(['--host', '--port', '--database', '--superuser'])('has no default for %s', (option) => {
     const res = run(['preflight', ...without(TARGET, option)])

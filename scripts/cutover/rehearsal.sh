@@ -176,11 +176,12 @@ ALTER DATABASE marveen_drill_tpl IS_TEMPLATE true;
 SQL
 
 # ---- the catalog compare (plan 2.3) --------------------------------------------------------------------------------
-db_url() { # DATABASE: for the compare, which takes its connection strings from the environment only
+# no password in it, as in the window: pg reads the passfile
+db_url() { # DATABASE [ROLE]: for the compare and the reference baseline, which take it from the environment only
   if [ -n "$FROM_DUMP" ]; then
-    echo "postgres://$ADMIN:$PW_ADMIN@localhost:$PORT/$1?host=$PGSERVER"
+    echo "postgres://${2:-$ADMIN}@localhost:$PORT/$1?host=$PGSERVER"
   else
-    echo "postgres://$ADMIN:$PW_ADMIN@127.0.0.1:$PORT/$1"
+    echo "postgres://${2:-$ADMIN}@127.0.0.1:$PORT/$1"
   fi
 }
 # Catalogs only and an empty rename map: every difference counts. Exit 3 is the pass ("same, but rows not compared").
@@ -201,21 +202,19 @@ compare_passed() { # EXIT-STATUS REPORT-FILE [--ignore-sequence-positions]
       ! grep -q '^SEQUENCE POSITIONS NOT COMPARED' "$2"
   fi
 }
-# A fresh installation of the cutover build beside the converted database, as docs/pg-provisioning.md makes one
+# A fresh installation of the cutover build beside the converted database: the same three files the owner runs in the
+# window (OUTSIDE-STEPS.md step 7)
+reference_baseline() { # DATABASE
+  CUTOVER_REFERENCE_URL="$(db_url "$1" fleet_owner)" \
+    "$ROOT/node_modules/.bin/tsx" "$DIR/reference-baseline.ts" "$WORK/new/src/migrations-pg"
+}
 provision_reference() {
-  sq postgres -c 'CREATE DATABASE fleet_ref OWNER fleet_owner'
-  sq fleet_ref -c 'CREATE EXTENSION vector' -c 'CREATE EXTENSION unaccent'
-  "$ROOT/node_modules/.bin/tsx" "$DIR/rehearsal-chain.ts" "$WORK/new/src/migrations-pg" "$PGSERVER" "$PORT" fleet_ref fleet_owner
-  sq fleet_ref <<'SQL'
-GRANT USAGE ON SCHEMA public, app TO fleet_backup;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO fleet_backup;
-GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO fleet_backup;
-ALTER DEFAULT PRIVILEGES FOR ROLE fleet_owner IN SCHEMA public GRANT SELECT ON TABLES TO fleet_backup;
-ALTER DEFAULT PRIVILEGES FOR ROLE fleet_owner IN SCHEMA public GRANT SELECT ON SEQUENCES TO fleet_backup;
-SQL
+  sq postgres -f "$DIR/reference-create.sql"
+  reference_baseline fleet_ref
+  sq fleet_ref -f "$DIR/reference-grants.sql"
 }
 sequence_positions() { # DATABASE
-  sq "$1" -c "SELECT schemaname || '.' || sequencename || '=' || coalesce(last_value::text, 'unused') FROM pg_sequences ORDER BY 1"
+  sq "$1" -f "$DIR/sequences.sql"
 }
 
 if [ -n "$FROM_DUMP" ]; then
@@ -376,6 +375,8 @@ logins fleet fleet
 sequence_positions fleet > "$WORK/positions.new"
 cmp -s "$WORK/positions.old" "$WORK/positions.new" || die "FAIL: the conversion moved a sequence"
 [ -s "$WORK/positions.new" ] || die "FAIL: no sequence position was read"
+expect 1 "the reference baseline goes into no other database" reference_baseline fleet
+has "goes only into fleet_ref"
 provision_reference
 # the report is shown (and kept in OUT), the exit code of this function is the verdict of compare_passed
 accepted_compare() { # DATABASE-A DATABASE-B [--ignore-sequence-positions]
