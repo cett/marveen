@@ -275,7 +275,8 @@ describe('runBudgetAlertCheck', () => {
     await runBudgetAlertCheck(NOW_MS)
 
     expect(mockNotifyChannel).toHaveBeenCalledTimes(1)
-    expect(mockNotifyChannel.mock.calls[0][0]).toMatch(/plafon elérve/)
+    // the text says the budget is a monthly one, so it cannot be read as the weekly Claude quota
+    expect(mockNotifyChannel.mock.calls[0][0]).toMatch(/Havi tokenkeret elérve.*\nA folyó havi tokenfogyasztás/s)
     const state = JSON.parse(readFileSync(STATE_PATH, 'utf-8'))
     expect(state['global-monthly'].hard_last_sent).toBe(NOW_MS)
   })

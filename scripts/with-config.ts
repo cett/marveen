@@ -11,6 +11,7 @@
 // line that names the script directly. Routing it through this runner would let the gate pass a command it refuses. It keeps
 // its direct npm script and loads the snapshot itself, before its body is imported (the same two calls as this runner).
 import { ensureConfigSnapshot } from '../src/config-bootstrap.js'
+import { setConfigSnapshot } from '../src/config-snapshot.js'
 import { MEMORY_MAINTENANCE_USAGE, memoryMaintenanceMode } from './lib/memory-maintenance-args.js'
 
 const SCRIPTS = [
@@ -56,10 +57,13 @@ if (name === 'memory-maintenance' && memoryMaintenanceMode(process.argv.slice(2)
 
 // A snapshot that cannot be read is an operator problem (no server, a wrong URL), not a bug: one line and exit 1, not the stack
 // trace of an uncaught top-level rejection. Only this step is caught; an error thrown by the script itself keeps its stack.
+// One script goes on: budget-alert-check, whose weekly quota check reads files only. It gets an empty snapshot, so its
+// settings come from .env; its own database boot then fails and the run still exits 1.
 try {
   await ensureConfigSnapshot()
 } catch (err) {
   console.error(`with-config: ${err instanceof Error ? err.message : String(err)}`)
-  process.exit(1)
+  if (name !== 'budget-alert-check') process.exit(1)
+  setConfigSnapshot({})
 }
 await import(`./${name}.ts`)
