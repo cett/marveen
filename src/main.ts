@@ -568,7 +568,7 @@ async function main(): Promise<void> {
       process.env['WEB_ONLY'] = 'true'
       webServer = await startWebServer(WEB_PORT)
       endDbBootPhase()
-      logger.info(`A rendszer fut izolalt modban! Dashboard:http://localhost:${WEB_PORT}`)
+      logger.info(`A rendszer fut izolalt modban! Dashboard: http://localhost:${WEB_PORT}`)
       return
     }
     // Full-boot sandbox: WEB_ONLY stays unset, so the runners and startWebServer run in the normal order below.
@@ -687,7 +687,7 @@ async function main(): Promise<void> {
   // The boot sequence is over: from here a db call without a context is unexpected (db/context.ts).
   endDbBootPhase()
 
-  logger.info(`A rendszer fut! Dashboard:http://localhost:${WEB_PORT}`)
+  logger.info(`A rendszer fut! Dashboard: http://localhost:${WEB_PORT}`)
   logger.info('Telegram kommunikacio: Claude Code Channels kezeli')
 }
 
