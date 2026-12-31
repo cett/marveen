@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### The context guard reads a just-compacted session at its compacted size
+
+- After a compaction and before the next turn's usage line, the context-token reading is the compaction's post-size, or unmeasurable when the compaction records none. Before, it was the usage from before the compaction, which read near 100% and could make the guard restart or hand off a session that had just been compacted. Readings with a usage line after the compaction are unchanged.
+
 ### A long prompt in a scrolled input box gets its Enter
 
 - A prompt too long for the input box leaves the box scrolled, with a top rule that reads "↑ N more". The submit retry now finds that box, so a prompt parked in it is submitted again, where it used to stay parked. The retry also matches a wrapped, indented prompt, and it counts the rows the scrolled box hides, so a bare Enter is not the first try.
