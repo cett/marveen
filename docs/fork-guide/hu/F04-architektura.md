@@ -2,7 +2,7 @@
 
 ## Áttekintés
 
-A Marveen két önálló folyamatból áll, amelyek egy közös PostgreSQL adatbázison keresztül koordinálnak:
+A rendszer két önálló folyamatból áll, amelyek egy közös PostgreSQL adatbázison keresztül koordinálnak:
 
 | Folyamat | Indítás | Feladat |
 |----------|---------|---------|
@@ -46,7 +46,7 @@ tmux ls
 ```
 marveen/
   install.sh              -- telepítő (macOS + Linux)
-  install-windows.ps1     -- Windows telepítő (WSL2)
+  install-windows.ps1     -- Windows telepítő (WSL2), nem támogatott
   update.sh               -- frissítő
   .env                    -- fő konfiguráció (0600)
   package.json

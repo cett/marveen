@@ -1,6 +1,6 @@
 # Bevezetés
 
-Ez a kézikönyv a Marveen dashboard használatát mutatja be. A Marveen egy AI-asszisztens-rendszer webes kezelőfelülete: innen konfigurálhatod az ágenseket, nyomon követheted a feladatokat, kezelheted a memóriát és felügyelheted a rendszer működését.
+Ez a kézikönyv a dashboard használatát mutatja be. A dashboard egy AI-asszisztens-rendszer webes kezelőfelülete: innen konfigurálhatod az ágenseket, nyomon követheted a feladatokat, kezelheted a memóriát és felügyelheted a rendszer működését.
 
 ---
 

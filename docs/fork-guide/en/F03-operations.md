@@ -2,7 +2,7 @@
 
 ## Starting and stopping services
 
-Marveen runs as two background services: `dashboard` (API + web UI) and `channels` (channel connection + agents).
+The system runs as two background services: `dashboard` (API + web UI) and `channels` (channel connection + agents).
 
 ### macOS (launchd)
 
@@ -53,9 +53,9 @@ systemctl --user restart marveen-channels
 systemctl --user status marveen-dashboard
 systemctl --user status marveen-channels
 
-# Logs
-journalctl --user -u marveen-dashboard -f
-journalctl --user -u marveen-channels -f
+# Logs (the units write into store/; the journal only has the service manager's messages)
+tail -f store/dashboard.log store/dashboard.error.log
+tail -f store/channels.log store/channels.error.log
 ```
 
 ### Restart via the API
@@ -105,7 +105,7 @@ When enabled, the seeded `auto-update` scheduled task runs `update.sh` every Wed
 
 ## Claude Code updates
 
-This is separate from the Marveen update above: it updates the `claude` binary itself.
+This is separate from the system update above: it updates the `claude` binary itself.
 
 Claude Code's built-in auto-updater is **switched off in every session** (`DISABLE_AUTOUPDATER=1` at every launch site and in the tmux global environment). With a fleet of sessions respawned together, each session used to start the updater in the same second against the one shared install (npm-global installs failed with `ENOTEMPTY` on the package-directory rename), and the binary changed under a running session at a moment nobody chose.
 
@@ -354,7 +354,7 @@ Archives go to `backups/` (`claudeclaw-YYYYMMDD-HHMMSS.tar.gz`) with a SHA-256 s
 BACKUP_KEEP=14 bash scripts/backup.sh
 ```
 
-To run the backup nightly, schedule it as a `type: command` task (see F07, "Command tasks"): it runs without an agent session, and with `failThreshold: 1` the first failure sends a Telegram alert.
+The installer seeds the `nightly-backup` task, which runs the script every day at 03:00. It is a `type: command` task (see F07, "Command tasks"): it runs without an agent session, and with `failThreshold: 1` the first failure sends a Telegram alert.
 
 ### Archive contents
 
@@ -375,7 +375,7 @@ The archive has two groups:
 - `.claude/channels/*/` — channel tokens and pairing state
 - `Library/LaunchAgents/com.<agent-id>.*.plist` — launchd jobs (macOS)
 
-**Not in the archive, on purpose:** the per-agent token files (`agents/<agent>/.agent-token`), the main agent's `.agent-token` in the project root, `store/.operator-token` and the shared dashboard token file `store/.dashboard-token` (an archived shared token would bring a rotated-away token back to life). They are re-issued or rotated after a restore.
+**Not in the archive, on purpose:** the per-agent token files (`agents/<agent>/.agent-token`), the main agent's `.agent-token` in the project root, `store/.operator-token` and the shared dashboard token file `store/.dashboard-token` (an archived shared token would bring a rotated-away token back to life). They are re-issued or rotated after a restore. The short-lived provider key files under `store/runtime-secrets` are never archived either.
 
 ### Vault master key
 
@@ -473,26 +473,27 @@ sha256sum -c backups/claudeclaw-20260101-120000.sha256
 
 ## Logs
 
-### macOS
+The launchd agents (macOS) and the systemd user units (Linux) that the installers create write the same four files
+under the install directory (older macOS installs may log the dashboard to
+`~/Library/Logs/com.<agent-id>.dashboard.{out,err}.log` instead):
+
+| file | content |
+|---|---|
+| `store/dashboard.log`, `store/dashboard.error.log` | the dashboard's stdout and stderr |
+| `store/channels.log`, `store/channels.error.log` | the channels service's stdout and stderr |
+
+Run these in the install directory:
 
 ```bash
-# Dashboard
-log stream --predicate 'subsystem contains "com.<agent-id>"' --level info
-
-# Or from the launchd stdout/stderr files
-cat ~/Library/Logs/Marveen/dashboard.log
-cat ~/Library/Logs/Marveen/channels.log
-```
-
-### Linux
-
-```bash
-journalctl --user -u marveen-dashboard --since "1 hour ago"
-journalctl --user -u marveen-channels --since "1 hour ago"
+tail -n 100 store/dashboard.log store/dashboard.error.log
+tail -n 100 store/channels.log store/channels.error.log
 
 # Follow live
-journalctl --user -u marveen-dashboard -f
+tail -f store/dashboard.log
 ```
+
+On Linux `journalctl --user -u marveen-dashboard` (or `marveen-channels`) shows only the service manager's own
+messages (start, stop, restart), not what the process printed. Size limits and archives: `docs/log-rotation.md`.
 
 ### Secrets in the process log
 
@@ -555,7 +556,7 @@ Vault secrets are stored encrypted in the database — actual values are never w
 
 ## Multi-node
 
-Each machine running Marveen is an independent installation — there is no distributed database. Separate fleet instances on different machines can be linked through **Federation** (see F06 Fleet), which provides reliable message exchange between two Marveen instances without sharing a database.
+Each machine running the system is an independent installation: there is no distributed database. Separate fleet instances on different machines can be linked through **Federation** (see F06 Fleet), which provides reliable message exchange between two instances without sharing a database.
 
 ---
 

@@ -17,13 +17,26 @@ export const REMOTE_PORT = 3420
 /** The only key type accepted for enrollment. */
 export const ACCEPTED_KEY_TYPE = 'ssh-ed25519'
 
-/** Prefix that every per-device comment must carry. The full comment is
- * `marveen-remote:<uuid>`, where the uuid is the per-device revocation and
+/** Prefix that every per-device comment is WRITTEN with. The full comment is
+ * `fleet-remote:<uuid>`, where the uuid is the per-device revocation and
  * replace identifier. */
-export const COMMENT_PREFIX = 'marveen-remote:'
+export const COMMENT_PREFIX = 'fleet-remote:'
 
-/** Bundle format tag, versioned so the consuming side can evolve safely. */
+/** The pre-rename prefix. It is still READ everywhere (validation, replace on
+ * re-enroll, revoke), so a key enrolled before the rename can be revoked. */
+export const LEGACY_COMMENT_PREFIX = 'marveen-remote:'
+
+const COMMENT_PREFIXES: readonly string[] = [COMMENT_PREFIX, LEGACY_COMMENT_PREFIX]
+
+/** Bundle format tag ISSUED to the external Bridge app. It stays the pre-rename
+ * value until there is evidence the Bridge accepts the new tag; the reader
+ * accepts both, so switching later is a one-line change. */
 export const BUNDLE_FORMAT = 'marveen-remote/1'
+
+/** The renamed bundle format tag. Accepted when a bundle is read; not issued yet. */
+export const FLEET_BUNDLE_FORMAT = 'fleet-remote/1'
+
+const BUNDLE_FORMATS: readonly string[] = [BUNDLE_FORMAT, FLEET_BUNDLE_FORMAT]
 
 /** Raised for any validation failure so the CLI can print a clear message
  * and exit non-zero without a stack trace. */
@@ -37,6 +50,7 @@ export class RemoteEnrollError extends Error {
 export interface ParsedKey {
   keyType: typeof ACCEPTED_KEY_TYPE
   base64: string
+  /** The comment in the WRITTEN form (`fleet-remote:<uuid>`), whichever prefix the input had. */
   comment: string
   /** The uuid extracted from the comment. */
   installId: string
@@ -97,9 +111,10 @@ function validateEd25519Blob(base64: string): void {
 
 /**
  * Validate a single OpenSSH public key line of the exact shape
- *   ssh-ed25519 <base64 key> marveen-remote:<uuid>
+ *   ssh-ed25519 <base64 key> fleet-remote:<uuid>   (or the legacy marveen-remote:<uuid>)
  * The line must contain nothing else: no authorized_keys options, no extra
- * fields. Returns the parsed pieces or throws RemoteEnrollError.
+ * fields. Returns the parsed pieces, with `comment` in the written form, or
+ * throws RemoteEnrollError.
  */
 export function validatePublicKeyLine(rawLine: string): ParsedKey {
   if (typeof rawLine !== 'string') {
@@ -123,14 +138,15 @@ export function validatePublicKeyLine(rawLine: string): ParsedKey {
     throw new RemoteEnrollError(`key type must be exactly ${ACCEPTED_KEY_TYPE}`)
   }
   validateEd25519Blob(base64)
-  if (!comment.startsWith(COMMENT_PREFIX)) {
-    throw new RemoteEnrollError(`comment must start with "${COMMENT_PREFIX}"`)
+  const prefix = COMMENT_PREFIXES.find((p) => comment.startsWith(p))
+  if (prefix === undefined) {
+    throw new RemoteEnrollError(`comment must start with "${COMMENT_PREFIX}" (or "${LEGACY_COMMENT_PREFIX}")`)
   }
-  const installId = comment.slice(COMMENT_PREFIX.length)
+  const installId = comment.slice(prefix.length)
   if (!UUID_V4.test(installId)) {
-    throw new RemoteEnrollError('comment must be marveen-remote:<uuid v4>')
+    throw new RemoteEnrollError(`comment must be ${COMMENT_PREFIX}<uuid v4>`)
   }
-  return { keyType: ACCEPTED_KEY_TYPE, base64, comment, installId }
+  return { keyType: ACCEPTED_KEY_TYPE, base64, comment: `${COMMENT_PREFIX}${installId}`, installId }
 }
 
 /** Options string prepended to the enrolled key in authorized_keys. This is
@@ -167,6 +183,13 @@ function lineComment(line: string): string | null {
   return fields[fields.length - 1]
 }
 
+/** True when the line is the enrollment of `installId`, under either the
+ * written prefix or the legacy one. */
+export function isEnrollmentLineFor(line: string, installId: string): boolean {
+  const comment = lineComment(line)
+  return comment !== null && COMMENT_PREFIXES.some((p) => comment === `${p}${installId}`)
+}
+
 export type MergeAction = 'added' | 'replaced'
 
 export interface MergeResult {
@@ -176,17 +199,17 @@ export interface MergeResult {
 
 /**
  * Merge a restricted line into existing authorized_keys content by install
- * id. If a line already carries the same `marveen-remote:<uuid>` comment it
- * is replaced in place (re-enrollment); every other line is preserved
- * byte-for-byte. Otherwise the restricted line is appended. The result always
- * ends with a single trailing newline.
+ * id. If a line already carries the same `<uuid>` under either prefix it is
+ * replaced in place (re-enrollment; a legacy line is written over with the new
+ * prefix); every other line is preserved byte-for-byte. Otherwise the
+ * restricted line is appended. The result always ends with a single trailing
+ * newline.
  */
 export function mergeAuthorizedKeys(
   existing: string,
   restrictedLine: string,
   installId: string,
 ): MergeResult {
-  const target = `${COMMENT_PREFIX}${installId}`
   const lines = existing.length ? existing.split('\n') : []
   // A file that ends in a newline yields a trailing '' element; drop it so it
   // does not become a spurious blank line, then re-add exactly one newline.
@@ -195,7 +218,7 @@ export function mergeAuthorizedKeys(
   }
   let replaced = false
   const out = lines.map((line) => {
-    if (lineComment(line) === target) {
+    if (isEnrollmentLineFor(line, installId)) {
       replaced = true
       return restrictedLine
     }
@@ -213,19 +236,18 @@ export interface RemoveResult {
 }
 
 /**
- * Remove the line carrying `marveen-remote:<installId>` from authorized_keys
- * content (the revoke counterpart of mergeAuthorizedKeys). Every other line is
- * preserved byte-for-byte. `removed:false` means no such line existed -- the
- * caller decides whether that is an error or an idempotent no-op. An empty
- * result stays empty (no lone trailing newline is invented).
+ * Remove the enrollment line of `installId` (written or legacy prefix) from
+ * authorized_keys content (the revoke counterpart of mergeAuthorizedKeys).
+ * Every other line is preserved byte-for-byte. `removed:false` means no such
+ * line existed -- the caller decides whether that is an error or an idempotent
+ * no-op. An empty result stays empty (no lone trailing newline is invented).
  */
 export function removeAuthorizedKey(existing: string, installId: string): RemoveResult {
-  const target = `${COMMENT_PREFIX}${installId}`
   const lines = existing.length ? existing.split('\n') : []
   if (lines.length > 0 && lines[lines.length - 1] === '') {
     lines.pop()
   }
-  const out = lines.filter((line) => lineComment(line) !== target)
+  const out = lines.filter((line) => !isEnrollmentLineFor(line, installId))
   const removed = out.length !== lines.length
   let content = out.join('\n')
   if (content.length > 0 && !content.endsWith('\n')) content += '\n'
@@ -336,7 +358,7 @@ export interface ConnectionBundleInput {
 }
 
 export interface ConnectionBundle {
-  format: typeof BUNDLE_FORMAT
+  format: typeof BUNDLE_FORMAT | typeof FLEET_BUNDLE_FORMAT
   kind: 'connection'
   displayName: string
   host: string
@@ -374,7 +396,12 @@ export function encodeBundle(bundle: ConnectionBundle): string {
   return Buffer.from(JSON.stringify(bundle), 'utf8').toString('base64')
 }
 
-/** Decode a base64 bundle back to an object. Exposed for tests and tooling. */
+/** Decode a base64 bundle back to an object. Accepts the written format and the
+ * legacy one; any other format tag is refused. Exposed for tests and tooling. */
 export function decodeBundle(encoded: string): ConnectionBundle {
-  return JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')) as ConnectionBundle
+  const bundle = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')) as ConnectionBundle
+  if (!BUNDLE_FORMATS.includes(bundle.format)) {
+    throw new RemoteEnrollError(`bundle format must be ${BUNDLE_FORMAT} or ${FLEET_BUNDLE_FORMAT}`)
+  }
+  return bundle
 }

@@ -16,11 +16,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const mockStatSync = vi.hoisted(() => vi.fn())
 const mockReadFileSync = vi.hoisted(() => vi.fn())
+const mockExistsSync = vi.hoisted(() => vi.fn())
 const mockLoggerInfo = vi.hoisted(() => vi.fn())
 
 vi.mock('node:fs', () => ({
   statSync: mockStatSync,
   readFileSync: mockReadFileSync,
+  existsSync: mockExistsSync,
 }))
 
 vi.mock('../logger.js', () => ({
@@ -68,6 +70,8 @@ beforeEach(() => {
   vi.resetModules()
   mockStatSync.mockReset()
   mockReadFileSync.mockReset()
+  mockExistsSync.mockReset()
+  mockExistsSync.mockReturnValue(false) // default: only the legacy file name "exists"
   mockLoggerInfo.mockReset()
   mockFetch = vi.fn()
   vi.stubGlobal('fetch', mockFetch)
@@ -107,6 +111,52 @@ describe('graph-mail: credentials file cache', () => {
     armCredsFile(2000) // mtime advanced -> rotated secret on disk
     await listMessages()
     expect(mockReadFileSync).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('graph-mail: credentials path (rename compatibility)', () => {
+  const savedEnv = process.env.MARVEEN_MAIL_CREDS
+
+  afterEach(() => {
+    if (savedEnv === undefined) delete process.env.MARVEEN_MAIL_CREDS
+    else process.env.MARVEEN_MAIL_CREDS = savedEnv
+  })
+
+  it('uses the renamed fleet-mail-ugyfelkod file when it exists', async () => {
+    delete process.env.MARVEEN_MAIL_CREDS
+    mockExistsSync.mockImplementation((p: string) => String(p).endsWith('/fleet-mail-ugyfelkod'))
+    const { credsPath } = await loadGraphMail()
+    expect(credsPath().endsWith('/fleet-mail-ugyfelkod')).toBe(true)
+  })
+
+  it('falls back to the legacy marveen-mail-ugyfelkod when the renamed file is absent', async () => {
+    delete process.env.MARVEEN_MAIL_CREDS
+    mockExistsSync.mockReturnValue(false)
+    const { credsPath } = await loadGraphMail()
+    expect(credsPath().endsWith('/marveen-mail-ugyfelkod')).toBe(true)
+  })
+
+  it('an explicit MARVEEN_MAIL_CREDS wins over both file names', async () => {
+    process.env.MARVEEN_MAIL_CREDS = '/scratch/fake-override-creds'
+    mockExistsSync.mockReturnValue(true)
+    const { credsPath } = await loadGraphMail()
+    expect(credsPath()).toBe('/scratch/fake-override-creds')
+  })
+
+  it('only checks existence: the credentials content is not read to pick the path', async () => {
+    delete process.env.MARVEEN_MAIL_CREDS
+    mockExistsSync.mockReturnValue(true)
+    const { credsPath } = await loadGraphMail()
+    credsPath()
+    expect(mockReadFileSync).not.toHaveBeenCalled()
+  })
+
+  it('the cache and the not-found error use the resolved path (legacy file, renamed absent)', async () => {
+    delete process.env.MARVEEN_MAIL_CREDS
+    mockExistsSync.mockReturnValue(false)
+    mockStatSync.mockImplementation(() => { throw new Error('ENOENT') })
+    const { verifyAccess } = await loadGraphMail()
+    await expect(verifyAccess()).rejects.toThrow(/marveen-mail-ugyfelkod/)
   })
 })
 

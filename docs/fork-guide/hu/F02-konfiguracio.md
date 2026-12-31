@@ -2,7 +2,7 @@
 
 ## Áttekintés
 
-A Marveen konfigurációja három rétegen alapul. Az első alkalmazott érték nyer:
+A rendszer konfigurációja három rétegen alapul. Az első alkalmazott érték nyer:
 
 1. **`system_config` adatbázis** -- a dashboard Beállítások oldalán szerkeszthető; minden indításkor betöltődik
 2. **`/run/secrets/<KULCS>`** -- Docker/Kubernetes secret-mount (ha jelen van)
@@ -37,13 +37,14 @@ ALLOWED_CHAT_ID=0
 
 ```ini
 # Az ágens megjelenítési neve
-BOT_NAME=Marveen
+BOT_NAME=Fleetward
 
 # A rendszer neve a dashboardon (alapértelmezés: BOT_NAME)
 # BRAND_NAME=AcmeAI
 
 # Belső ágens-azonosító: tmux session neve, adatbázis agent_id, API routing
-# Automatikusan generálódik a BOT_NAME-ből (ASCII slug)
+# Friss telepítés a BOT_NAME-ből képezi (ASCII slug); a telepítő későbbi futása
+# megtartja, akkor is, ha a BOT_NAME változik
 # MAIN_AGENT_ID=marveen
 
 # OS-service-name (launchd com.<id>.* / systemd <id>-*)
@@ -109,7 +110,7 @@ A rendszer öt helyen keresi a hitelesítést, ebben a sorrendben (az első tal�
 # Tulajdonos e-mail cím (ágensek <OWNER_EMAIL> placeholderben használják)
 # OWNER_EMAIL=your.email@example.com
 
-# Marveen kódja nem olvassa
+# A rendszer kódja nem olvassa
 # GOOGLE_API_KEY=...
 
 # Artifact HMAC kulcs (opcionális, külön rotálható a dashboard Bearer tokentől)

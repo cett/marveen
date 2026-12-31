@@ -2,7 +2,7 @@
 
 ## Overview
 
-Marveen consists of two independent processes that coordinate through a shared PostgreSQL database:
+The system consists of two independent processes that coordinate through a shared PostgreSQL database:
 
 | Process | Managed by | Role |
 |---------|-----------|------|
@@ -46,7 +46,7 @@ tmux ls
 ```
 marveen/
   install.sh              -- installer (macOS + Linux)
-  install-windows.ps1     -- Windows installer (WSL2)
+  install-windows.ps1     -- Windows installer (WSL2), not supported
   update.sh               -- updater
   .env                    -- main configuration (0600)
   package.json

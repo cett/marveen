@@ -126,7 +126,7 @@ A `rbac-shadow-monitor` ütemezett parancs-feladat (naponta 07:30, LLM nélkül)
 **Elfogadott kockázatok:**
 - A flotta bearer tokenje (`store/.dashboard-token`) admin szerepkörű, ezért egy ágens, ami erre esik vissza, nem tenant-korlátos. A tenant-határt a tenant-felhasználók saját tokenje és belépése kapja.
 - A főágens szándékosan kívül van a tenant-skill kapun: egy fail-closed hook leállíthatná a flotta koordinációját.
-- A Marveen nem üzemeltet saját MCP-szervert, ezért MCP-szinten nincs tenant-szűrés. A katalógus szerverei külsők, és nem ismerik a tenant-azonosítót.
+- A rendszer nem üzemeltet saját MCP-szervert, ezért MCP-szinten nincs tenant-szűrés. A katalógus szerverei külsők, és nem ismerik a tenant-azonosítót.
 
 ### Tenant törlése
 

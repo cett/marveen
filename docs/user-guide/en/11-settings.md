@@ -1,6 +1,6 @@
 # Settings
 
-The Settings view groups the Marveen system configuration keys into tabs. Changes are saved through a dirty-state bar; saving only sends keys that were actually modified to the server.
+The Settings view groups the system configuration keys into tabs. Changes are saved through a dirty-state bar; saving only sends keys that were actually modified to the server.
 
 ---
 

@@ -15,7 +15,8 @@
 //      double-alert) and clears the stamp if the send fails (so the next
 //      tick can retry). Net guarantee: one stamp per delivery attempt,
 //      at-least-once delivery until success. The scheduled task itself
-//      keeps retrying forever -- we do NOT abandon.
+//      keeps retrying forever -- we do NOT abandon. One exception: the retry of a
+//      run whose prompt was cleared unsent has an age limit (retry-reason.ts).
 //
 // This module contains the decision logic only; the I/O (DB + Telegram)
 // lives in src/web.ts alongside the rest of the scheduler, but is wrapped

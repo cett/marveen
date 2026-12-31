@@ -64,7 +64,7 @@ Each layer answers one of three ways. A value found wins. A layer that has no va
 
 On the macOS install there is no `/run/secrets`, so use `.env` or the environment. Keep `.env` at mode `0600`. `scripts/doctor.sh` fails when the `.env` file that holds either URL has a mode wider than `0600`, and warns when that file also holds the owner URL (`MARVEEN_PG_MIGRATE_URL`).
 
-Put the URL in the secret mount or in the `0600` `.env` file, not only in the environment the process was launched with. A child process that Marveen starts (for example a scheduled command task, or the Marveen CLI through `scripts/with-config.ts`) no longer receives the URL from its parent's environment, so the only layers it can still read are the mount and `.env`. An install that keeps the URL only in the launch environment works for the main process and fails for those children.
+Put the URL in the secret mount or in the `0600` `.env` file, not only in the environment the process was launched with. A child process that the system starts (for example a scheduled command task, or the CLI through `scripts/with-config.ts`) no longer receives the URL from its parent's environment, so the only layers it can still read are the mount and `.env`. An install that keeps the URL only in the launch environment works for the main process and fails for those children.
 
 ## What the process does with the URLs
 

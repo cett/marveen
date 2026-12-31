@@ -51,8 +51,8 @@ Peers are shown in a table. Each row shows:
 Import sources load content into the memory database on a regular schedule. Supported source types:
 
 - **Local file** -- a directory accessible on the server
-- **Google Drive** -- sync Drive files
-- **SharePoint** -- SharePoint document libraries
+- **Google Drive** -- can be added, but the import does not work yet
+- **SharePoint** -- can be added, but the import does not work yet
 - **Confluence** -- Confluence pages
 
 ### Managing import sources
