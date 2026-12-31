@@ -5,7 +5,7 @@ settings file, a shell rc file or a runner binary changes. It reports; it never 
 sends file content.
 
 Source: `scripts/gate-watcher/gatewatch.py` (stdlib only, Python 3.9 compatible).
-Installed copy: `/Library/Application Support/Marveen/gatewatch/gatewatch.py`, run by a LaunchDaemon
+Installed copy: `/Library/Application Support/Fleet/gatewatch/gatewatch.py`, run by a LaunchDaemon
 every 30 seconds.
 
 ## What is watched
@@ -57,7 +57,7 @@ The installer refuses if a parent directory is not root-owned or is group- or wo
 ## Approve (after an intended gate change, a deploy, or the first install)
 
 ```
-/usr/bin/sudo -k /usr/bin/python3 -I "/Library/Application Support/Marveen/gatewatch/gatewatch.py" approve
+/usr/bin/sudo -k /usr/bin/python3 -I "/Library/Application Support/Fleet/gatewatch/gatewatch.py" approve
 ```
 
 `approve` refuses outside a terminal and inside tmux. It shows every deviation and warnings (a hook
@@ -70,13 +70,13 @@ by the next check.
 configuration is missing. To see what was approved for one file:
 
 ```
-/usr/bin/sudo -k /usr/bin/python3 -I "/Library/Application Support/Marveen/gatewatch/gatewatch.py" show scripts/hooks/<name>.py
+/usr/bin/sudo -k /usr/bin/python3 -I "/Library/Application Support/Fleet/gatewatch/gatewatch.py" show scripts/hooks/<name>.py
 ```
 
 ## Status and uninstall
 
 ```
-/usr/bin/python3 -I "/Library/Application Support/Marveen/gatewatch/gatewatch.py" status
+/usr/bin/python3 -I "/Library/Application Support/Fleet/gatewatch/gatewatch.py" status
 ```
 
 `status` exits 1 when the status file is missing, the last run is more than 5 minutes old, or sending
@@ -85,7 +85,7 @@ has failed for more than 30 minutes. It needs no root.
 Uninstall (root, interactive, `igen` to confirm):
 
 ```
-/usr/bin/sudo -k /usr/bin/python3 -I "/Library/Application Support/Marveen/gatewatch/gatewatch.py" uninstall
+/usr/bin/sudo -k /usr/bin/python3 -I "/Library/Application Support/Fleet/gatewatch/gatewatch.py" uninstall
 ```
 
 ## Acceptance on the machine
