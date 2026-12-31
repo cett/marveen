@@ -247,6 +247,7 @@ function vitestStep(ctx) {
 const DEFAULT_PROFILE = [
   { id: 'typecheck', label: 'tsc --noEmit', covers: [{ job: 'build-checks', name: 'Type check' }], run: (ctx) => run('npm', ['run', 'typecheck'], { root: ctx.root }) },
   { id: 'brand-ratchet', label: 'Brand name ratchet', covers: [{ job: 'build-checks', name: 'Brand name ratchet' }], run: pyStep('scripts/brand-ratchet.py') },
+  { id: 'brand-images', label: 'Brand images looked at', covers: [{ job: 'build-checks', name: 'Brand images looked at' }], run: pyStep('scripts/brand-images.py') },
   { id: 'db-outside-sql-ratchet', label: 'Raw SQL outside the db layer ratchet', covers: [{ job: 'gates', name: 'Raw SQL outside the db layer ratchet' }], run: pyStep('scripts/db-outside-sql-ratchet.py') },
   { id: 'log-message-literal-ratchet', label: 'Log message literal ratchet', covers: [{ job: 'gates', name: 'Log message literal ratchet' }], run: pyStep('scripts/log-message-literal-ratchet.py') },
   { id: 'gmail-send-route-ratchet', label: 'Gmail send route ratchet', covers: [{ job: 'gates', name: 'Gmail send route ratchet' }], run: pyStep('scripts/gmail-send-route-ratchet.py') },
