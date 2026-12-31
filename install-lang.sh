@@ -78,6 +78,17 @@ env_keep_or_set() {
   _env_quiet_end
 }
 
+# env_keep_existing KEY VALUE: an existing NON-EMPTY value always wins (a re-run never changes it); VALUE is used only when
+# the key has no value yet. For identity keys the installer must not change on a re-run (BRAND_NAME, SERVICE_ID).
+env_keep_existing() {
+  _env_quiet_begin
+  local key="$1" value="$2" existing
+  existing="$(env_bare_value "$key" "${INSTALL_DIR:?INSTALL_DIR is not set}/.env")"
+  if [ -n "$existing" ]; then _env_quiet_end; return 0; fi
+  env_merge_key "$key" "$value"
+  _env_quiet_end
+}
+
 # env_merge_assignment "KEY=VALUE": the same for one whole assignment line (the Claude auth line the Linux installer writes).
 env_merge_assignment() {
   _env_quiet_begin
@@ -101,9 +112,9 @@ installer_write_env() {
   env_merge_key CHANNEL_PROVIDER "${CHANNEL_PROVIDER}"
   env_merge_key OWNER_NAME "${OWNER_NAME}"
   env_merge_key BOT_NAME "${BOT_NAME}"
-  env_merge_key BRAND_NAME "${BRAND_NAME}"
+  env_keep_existing BRAND_NAME "${BRAND_NAME}"
   env_merge_key MAIN_AGENT_ID "${MAIN_AGENT_ID}"
-  env_merge_key SERVICE_ID "${SERVICE_ID}"
+  env_keep_existing SERVICE_ID "${SERVICE_ID}"
   env_merge_key WEB_PORT "${WEB_PORT:-3420}"
   case "$CHANNEL_PROVIDER" in
     telegram)

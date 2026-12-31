@@ -142,6 +142,38 @@ describe('the .env step: a re-run merges and never loses what it does not own', 
     expect(readEnv()).not.toMatch(/ALLOWED_CHAT_ID=424242/)
   })
 
+  for (const f of INSTALLERS) {
+    it(`${f}: a re-run with the pairing skipped (CHAT_ID=0) keeps the real chat id, and CHAT_ID stays 0 in this installer`, () => {
+      // the installer starts the run with CHAT_ID="0" and reaches the .env step before any pairing; the old id must survive
+      const src = readFileSync(join(ROOT, f), 'utf-8')
+      expect(src).toMatch(/^CHAT_ID="0"$/m)
+      writeFileSync(envFile(), 'ALLOWED_CHAT_ID=424242\nTELEGRAM_BOT_TOKEN=' + TOKEN_TG + '\n')
+      const r = runShell('installer_write_env', config('telegram', { CHAT_ID: '0' }))
+      expect(r.status, r.stderr).toBe(0)
+      expect(readEnv()).toMatch(/^ALLOWED_CHAT_ID=424242$/m)
+      expect(readEnv()).not.toMatch(/^ALLOWED_CHAT_ID=0$/m)
+    })
+
+    it(`${f}: BRAND_NAME and SERVICE_ID that the .env already has are kept on a re-run`, () => {
+      const src = readFileSync(join(ROOT, f), 'utf-8')
+      expect(src).toMatch(/^BRAND_NAME="\$BOT_NAME"$/m)
+      expect(src).toMatch(/^SERVICE_ID="\$MAIN_AGENT_ID"$/m)
+      writeFileSync(envFile(), 'BRAND_NAME=Hand Edited Brand\nSERVICE_ID=hand-service\n')
+      const r = runShell('installer_write_env', config('telegram', { BRAND_NAME: 'computed-brand', SERVICE_ID: 'computed-service' }))
+      expect(r.status, r.stderr).toBe(0)
+      expect(readEnv()).toMatch(/^BRAND_NAME=Hand Edited Brand$/m)
+      expect(readEnv()).toMatch(/^SERVICE_ID=hand-service$/m)
+      expect(readEnv()).not.toContain('computed-')
+    })
+  }
+
+  it('a fresh install takes BRAND_NAME and SERVICE_ID from the run (nothing to keep yet)', () => {
+    const r = runShell('installer_write_env', config('telegram', { BRAND_NAME: 'fresh-brand', SERVICE_ID: 'fresh-service' }))
+    expect(r.status, r.stderr).toBe(0)
+    expect(readEnv()).toMatch(/^BRAND_NAME=fresh-brand$/m)
+    expect(readEnv()).toMatch(/^SERVICE_ID=fresh-service$/m)
+  })
+
   it('a re-run with the same inputs gives the same bytes (idempotent)', () => {
     runShell('installer_write_env', config('discord'))
     const first = readEnv()
