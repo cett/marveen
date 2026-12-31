@@ -68,7 +68,7 @@
    "key": "column public.idea_box.source",
    "from": "pos=6 type=text notnull=true identity= generated= default='marveen'::text collation=-",
    "to": "pos=6 type=text notnull=true identity= generated= default=- collation=-",
-   "reason": "DEFAULT 'marveen' removed (option C, plan section 0): the writer names the agent explicitly (saveMemory)"
+   "reason": "DEFAULT 'marveen' removed (option C, plan section 0): the idea writer (src/db/misc.ts) names the source explicitly"
   },
   {
    "section": "columns",

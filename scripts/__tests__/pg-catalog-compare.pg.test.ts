@@ -24,6 +24,8 @@ import { EXPECTED_EMPTY, SECTIONS, type CompareReport, type SectionName } from '
 import { adminQuery, cloneDb, createChainDb, dropAll, withDatabase } from './pg-catalog-compare.helpers.js'
 
 const ADMIN = pgTestUrl()
+// The chain against the chain has no differences to declare: the CLI cells read this empty map, not the shipped one.
+const EMPTY_MAP = fileURLToPath(new URL('../pg-catalog-compare.empty-map.json', import.meta.url))
 const REAL_PASSWORD = decodeURIComponent(new URL(ADMIN).password)
 const made: string[] = []
 // Roles made by the catalog-only cells (cluster-wide): dropped after the databases, so no grant of theirs is left behind.
@@ -459,7 +461,8 @@ describe('reading and the command line', () => {
     expect(REAL_PASSWORD.length).toBeGreaterThan(0)
     const script = fileURLToPath(new URL('../pg-catalog-compare.ts', import.meta.url))
     const r = spawnSync('npx', ['tsx', script], {
-      env: { ...process.env, CATALOG_COMPARE_A_URL: at(A), CATALOG_COMPARE_B_URL: at(B) },
+      // an EMPTY map: this is the chain against the chain, and the shipped map declares differences that the chain does not have
+      env: { ...process.env, CATALOG_COMPARE_A_URL: at(A), CATALOG_COMPARE_B_URL: at(B), CATALOG_COMPARE_RENAMES: EMPTY_MAP },
       encoding: 'utf-8',
       timeout: 120_000,
     })
@@ -569,7 +572,7 @@ describe('catalog-only switch: no row of a user table is read', () => {
   it('the command line, catalog-only as the probe: exit 3, not a full match, no raw password, no URL', () => {
     const script = fileURLToPath(new URL('../pg-catalog-compare.ts', import.meta.url))
     const r = spawnSync('npx', ['tsx', script, '--catalog-only'], {
-      env: { ...process.env, CATALOG_COMPARE_A_URL: probeUrl(A), CATALOG_COMPARE_B_URL: probeUrl(B) },
+      env: { ...process.env, CATALOG_COMPARE_A_URL: probeUrl(A), CATALOG_COMPARE_B_URL: probeUrl(B), CATALOG_COMPARE_RENAMES: EMPTY_MAP },
       encoding: 'utf-8',
       timeout: 120_000,
     })
