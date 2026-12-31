@@ -1,18 +1,20 @@
 // The memory maintenance over every tenant (src/db/memory-maintenance-all.ts): tier resort, version pruning and link upkeep.
 // Prints totals only. Exits 0 when clean, 42 when some memories could not be linked (a finding), 1 when a tenant failed.
 //
-// Usage: npm run memory-maintenance              the run itself (the nightly command task runs scripts/memory-maintenance.sh)
+// Usage: npm run memory-maintenance -- --apply    the run itself, it writes (the nightly command task runs
+//                                                 scripts/memory-maintenance.sh, which passes --apply)
 //        npm run memory-maintenance -- --dry-run  read only: how much the run would move and delete now
+//        with neither, both, or anything else: the usage line and exit 2, the database is not opened
 //
 // It runs through scripts/with-config.ts, which turns the logger off for this command: a log line of the database or link
 // code may carry an error object, and nothing of a tenant's rows may reach the output.
 import './lib/log-to-stderr.js'
 import { exitUnlessPgOnlyCliEntryAllowed } from '../src/db/pg/cli-entry.js'
 
-// The one switch. Anything else is refused before the database is opened: a mistyped --dry-run must not run for real.
+// Exactly one of the two switches. Writing is asked for by name: a forgotten or mistyped switch must not delete anything.
 const args = process.argv.slice(2)
-if (args.length > 1 || (args.length === 1 && args[0] !== '--dry-run')) {
-  process.stderr.write('usage: memory-maintenance [--dry-run]\n')
+if (args.length !== 1 || (args[0] !== '--apply' && args[0] !== '--dry-run')) {
+  process.stderr.write('usage: memory-maintenance --apply | --dry-run\n')
   process.exit(2)
 }
 
@@ -24,7 +26,7 @@ try {
   closePgBackend = boot.closePgBackend
   const { runMemoryMaintenanceCli } = await import('../src/db/memory-maintenance-all.js')
   await boot.bootPgBackend({ migrateUrl: '' })
-  process.exitCode = await runMemoryMaintenanceCli(args.length === 1)
+  process.exitCode = await runMemoryMaintenanceCli(args[0] !== '--apply')
 } catch {
   process.stderr.write('memory-maintenance: the database could not be opened\n')
   process.exitCode = 1

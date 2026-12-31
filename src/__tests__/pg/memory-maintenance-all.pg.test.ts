@@ -305,14 +305,33 @@ describe('the command, as a child process (the real runner, script and shell wra
     expect(await snapshot()).toEqual(before)
   }, 120_000)
 
-  it.each([['--dryrun'], ['--dry-run', '--dry-run'], ['dry-run']])('refuses %s %s with exit 2 and writes nothing', async (...args) => {
+  it('--apply: writes, exit 0, one JSON line of totals', async () => {
+    const theirs = await seedMoves('tenant-a')
+
+    const r = await command('--apply')
+
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stderr).toBe('')
+    expect(JSON.parse(r.stdout)).toMatchObject({ tenants: 4, resortFailed: 0, warmToCold: 1, coldToWarm: 1, prunedVersions: 1 })
+    expect(await categoryOf(theirs.toCold)).toBe('cold')
+  }, 120_000)
+
+  it.each([
+    { name: 'no switch', args: [] },
+    { name: 'both switches', args: ['--apply', '--dry-run'] },
+    { name: 'both switches, the other way round', args: ['--dry-run', '--apply'] },
+    { name: 'a switch twice', args: ['--apply', '--apply'] },
+    { name: 'a mistyped switch', args: ['--dryrun'] },
+    { name: 'a word without dashes', args: ['apply'] },
+  ])('$name: the usage line, exit 2, nothing written', async ({ args }) => {
     await seedMoves('tenant-a')
     const before = await snapshot()
 
-    const r = await command(...args.filter((a): a is string => typeof a === 'string'))
+    const r = await command(...args)
 
     expect(r.status).toBe(2)
-    expect(r.stderr).toContain('usage: memory-maintenance [--dry-run]')
+    expect(r.stderr).toBe('usage: memory-maintenance --apply | --dry-run\n')
+    expect(r.stdout).toBe('')
     expect(await snapshot()).toEqual(before)
   }, 120_000)
 

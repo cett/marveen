@@ -44,9 +44,9 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 describe('memory-maintenance.sh', () => {
-  it('starts the maintenance entry from the checkout, without the agent id and without a dry run', () => {
+  it('starts the maintenance entry from the checkout with --apply, without the agent id', () => {
     expect(run().code).toBe(0)
-    expect(calls()).toEqual([`${ROOT}|scripts/with-config.ts memory-maintenance`])
+    expect(calls()).toEqual([`${ROOT}|scripts/with-config.ts memory-maintenance --apply`])
   })
 
   it('passes the finding code 42 through, with what the maintenance said', () => {

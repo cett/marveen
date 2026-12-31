@@ -3,7 +3,7 @@
 #
 # Usage: bash scripts/memory-maintenance.sh <agent-id>
 #
-# It starts scripts/memory-maintenance.ts, which does the maintenance of EVERY tenant directly on the database (tier
+# It starts scripts/memory-maintenance.ts with --apply, which does the maintenance of EVERY tenant directly on the database (tier
 # reassignment, version pruning, link-graph upkeep), each tenant under its own row-level security context, and prints
 # totals only. The agent id is not used any more; it stays required because the stored command of the task passes it.
 # Exit codes (what the command task makes of them):
@@ -25,7 +25,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 1
 RUNNER="${MEMORY_MAINTENANCE_RUNNER:-$ROOT/node_modules/.bin/tsx}"
 
-"$RUNNER" scripts/with-config.ts memory-maintenance
+"$RUNNER" scripts/with-config.ts memory-maintenance --apply
 rc=$?
 case "$rc" in
   0 | 42) exit "$rc" ;;
