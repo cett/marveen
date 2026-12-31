@@ -160,5 +160,20 @@ AFTER="$(ls -1 "$REPO/backups"/marveen-*.dump | wc -l | tr -d ' ')"
   && pass "nothing to archive: the dump is still written, exit 0" \
   || fail "nothing to archive" "exit $RC, dumps $BEFORE -> $AFTER: $(tail -c 200 <<<"$OUT")"
 
+# stale partials: a killed run leaves its hidden partials; one not written for longer than the dump limit is removed, a live one kept
+echo "stale partials: a dead run's partials (not written for longer than the dump limit) are removed; a fresh one is kept"
+printf 'dead\n' > "$BK/.marveen-20250101-000000.dump.partial"
+printf 'dead\n' > "$BK/.marveen-20250101-000000.dump.sha256.partial"
+printf 'live\n' > "$BK/.marveen-20250102-000000.dump.partial"
+python3 -c 'import os, sys, time; t = time.time() - 7200; [os.utime(p, (t, t)) for p in sys.argv[1:]]' \
+  "$BK/.marveen-20250101-000000.dump.partial" "$BK/.marveen-20250101-000000.dump.sha256.partial"
+if (umask 077; pg_restore_point_write "$BK" "20260103-000000"); then
+  [ ! -e "$BK/.marveen-20250101-000000.dump.partial" ] && [ ! -e "$BK/.marveen-20250101-000000.dump.sha256.partial" ] \
+    && pass "stale partials of a dead run are removed" || fail "stale partials" "$(ls -a "$BK" | tr '\n' ' ')"
+  [ -f "$BK/.marveen-20250102-000000.dump.partial" ] && pass "a fresh partial is kept" || fail "fresh partial removed" "$(ls -a "$BK" | tr '\n' ' ')"
+else
+  fail "stale partials: the dump was not written" "$PG_DUMP_REASON"
+fi
+
 echo "pg-restore-point: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

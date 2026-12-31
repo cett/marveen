@@ -341,5 +341,23 @@ run_in "$R" "BACKUP_KEEP=2"
   || fail "hand dump: old own dumps not all pruned: $(ls "$R/backups" | tr '\n' ' ')"
 [ "$(ls "$R"/backups/marveen-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].dump | wc -l | tr -d ' ')" = "2" ] && pass "hand dump: exactly 2 own dumps remain (keep 2)" || fail "hand dump: own dump count is not 2"
 
+echo "(i) a dump follows its archive: an archive pruned by the count takes its own dump with it, even when a run without a dump keeps the count of archives and dumps apart"
+R="$(mkrepo pairs 5)"
+for n in 1 2 3 4 5; do
+  printf 'dump\n' > "$R/backups/marveen-2020010${n}-000000.dump"
+  printf 'x\n' > "$R/backups/marveen-2020010${n}-000000.dump.sha256"
+done
+run_in "$R" "BACKUP_KEEP=2" "PG_DRILL_BIN_DIR=$R/nobin"   # the dump of this run fails: an archive without a dump
+[ "$RC" -eq 4 ] && pass "pairs: the run whose dump fails exits 4 and writes its archive" || fail "pairs: failing run exit $RC: $OUT"
+pend_age 2
+run_in "$R" "BACKUP_KEEP=2"
+[ "$RC" -eq 0 ] && [ "$(archives "$R")" = "2" ] && pass "pairs: the pruning run leaves 2 archives" || fail "pairs: exit $RC, $(archives "$R") archives"
+[ ! -e "$R/backups/marveen-20200105-000000.dump" ] && [ ! -e "$R/backups/marveen-20200104-000000.dump" ] \
+  && pass "pairs: the dumps of the pruned archives are gone, including the one the count alone would keep" \
+  || fail "pairs: a dump outlived its archive: $(ls "$R/backups" | tr '\n' ' ')"
+[ "$(ls "$R"/backups/marveen-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].dump | wc -l | tr -d ' ')" = "1" ] \
+  && pass "pairs: only the new run's dump remains (its archive is kept, the failed run has none)" \
+  || fail "pairs: own dump count: $(ls "$R/backups" | tr '\n' ' ')"
+
 echo "backup-keep: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
