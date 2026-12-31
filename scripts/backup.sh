@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Marveen backup.
+# Backup of the installation.
 #
 # The archive has two top-level groups so a restore is unambiguous about
 # where each file belongs (see docs/fork-guide/en/F03-operations.md, "Backup and restore"):
@@ -290,7 +290,7 @@ fi
 
 # --- Manifest (stored at the archive root for self-description). -----------
 {
-  echo "Marveen backup ${STAMP}"
+  echo "Backup ${STAMP}"
   echo "host: $(hostname 2>/dev/null || echo '?')   user: ${USER:-?}   home: ${HOME}"
   echo "repo root: ${REPO_ROOT}"
   echo "Restore: tar -xpzf <archive> -C <tmp>; copy repo/* -> project root, home/* -> \$HOME."

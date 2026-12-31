@@ -1,8 +1,8 @@
 # Fork Guide
 
-Telepítési és üzemeltetési útmutató saját Marveen-példány futtatásához.
+Telepítési és üzemeltetési útmutató a rendszer saját példányának futtatásához.
 
-**Installation and operations guide for running your own Marveen instance.**
+**Installation and operations guide for running your own instance of the system.**
 
 ---
 
@@ -24,10 +24,11 @@ Telepítési és üzemeltetési útmutató saját Marveen-példány futtatásáh
 ## Gyors kezdés / Quick start
 
 ```bash
-git clone https://github.com/Szotasz/marveen.git
+git clone https://github.com/cett/marveen.git
 cd marveen
 ./install.sh          # macOS / Linux
-# .\install-windows.ps1  # Windows (PowerShell)
 ```
+
+A Windows (WSL 2) telepítés jelenleg nem működik, ne használd. / Installing on Windows (WSL 2) does not work at the moment; do not use it.
 
 Dashboard: `http://localhost:3420`

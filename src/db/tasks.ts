@@ -5,6 +5,7 @@ import { AgentMessage } from './agents.js'
 import { D2_JOBS, runAs } from './context.js'
 import { dbx, type Dbx, type SqlOps, type Tx } from './facade.js'
 import { likePrefix } from './like.js'
+import { PARKED_CLEARED_REASON } from '../retry-reason.js'
 import { ensureSkillBaseline, lockSkillForRevision, writeSkillRevision, submitPendingRevision, type ProposedFile, type SkillActor, type SkillRevisionRow, type SkillWriteMeta } from './skill-revisions.js'
 import { resolveWriteTenant } from './write-tenant.js'
 import { countScheduleRun } from '../otel-signals.js'
@@ -235,10 +236,29 @@ export async function insertPendingTaskRetryIfNew(
 }
 
 /**
+ * Queue (or mark, see retry-reason.ts) the retry of a run whose prompt was cleared unsent. `firedAt` is when the lost
+ * run was injected: the age limit counts from there, not from the moment the box was cleared. An existing row (the resubmit give-up usually made one already) keeps
+ * the earlier of the two start times.
+ */
+export async function queueParkedClearedRetry(taskName: string, agentName: string, firedAt: number): Promise<void> {
+  await runAs.system(D2_JOBS.insertPendingTaskRetry, async () => {
+    await dbx.run(`
+      INSERT INTO pending_task_retries
+        (task_name, agent_name, first_attempt, last_attempt, attempt_count, last_reason)
+      VALUES (?, ?, ?, ?, 1, ?)
+      ON CONFLICT (task_name, agent_name) DO UPDATE
+        SET last_reason = excluded.last_reason,
+            first_attempt = LEAST(pending_task_retries.first_attempt, excluded.first_attempt)
+    `, taskName, agentName, firedAt, firedAt, PARKED_CLEARED_REASON)
+  })
+}
+
+/**
  * Update an existing retry row's last_attempt / attempt_count / last_reason.
  * Returns true if a row was updated, false if none existed (e.g. the
  * operator cancelled the row between a tick loading it and this call).
  * Used from the retry loop so a cancelled row isn't silently re-created.
+ * A parked-cleared mark on the row is kept (see retry-reason.ts).
  */
 export async function updatePendingTaskRetry(
   taskName: string,
@@ -250,9 +270,13 @@ export async function updatePendingTaskRetry(
     UPDATE pending_task_retries
        SET last_attempt = ?,
            attempt_count = attempt_count + 1,
-           last_reason = ?
+           last_reason = CASE
+             WHEN last_reason = 'parked-cleared' OR last_reason LIKE 'parked-cleared:%'
+               THEN 'parked-cleared:' || CAST(? AS text)
+             ELSE CAST(? AS text)
+           END
      WHERE task_name = ? AND agent_name = ?
-  `, now, reason, taskName, agentName)).changes > 0
+  `, now, reason, reason, taskName, agentName)).changes > 0
 }
 
 /** Back-compat shim used by tests written against the original upsert

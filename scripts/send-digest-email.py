@@ -66,6 +66,13 @@ except ImportError:  # pragma: no cover - not reachable on macOS / Linux
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 
+
+def _product_display_name() -> str:
+    """displayName from product.json at the repo root: the default bot name in the mails."""
+    with open(os.path.join(REPO_ROOT, "product.json"), encoding="utf-8") as fh:
+        return json.load(fh)["displayName"]
+
+
 GMAIL_CRED_DIR = os.path.expanduser("~/.gmail-mcp")
 TOKEN_FILE = os.path.join(GMAIL_CRED_DIR, "token.json")
 CREDENTIALS_FILE = os.path.join(GMAIL_CRED_DIR, "credentials.json")
@@ -96,7 +103,7 @@ def build_signature():
     same generic fallback src/config.ts uses) -- never hardcoded, so the
     public repo source names neither the agent nor its owner."""
     dotenv = _load_dotenv()
-    bot_name = os.environ.get("BOT_NAME") or dotenv.get("BOT_NAME") or "Marveen"
+    bot_name = os.environ.get("BOT_NAME") or dotenv.get("BOT_NAME") or _product_display_name()
     owner_name = os.environ.get("OWNER_NAME") or dotenv.get("OWNER_NAME") or "Owner"
     return f"\n\n--\n{bot_name}, {owner_name} AI asszisztense"
 
@@ -319,8 +326,8 @@ def _done_notice_signature():
     neither the environment nor .env can put a link, an address, markup, a line break or a long text into a mail to the
     fixed outside recipient."""
     dotenv = _load_dotenv()
-    bot = _reduce_notice_text(os.environ.get("BOT_NAME") or dotenv.get("BOT_NAME") or "Marveen",
-                              _DONE_NOTICE_MAX_SIGNATURE_NAME_CHARS) or "Marveen"
+    bot = _reduce_notice_text(os.environ.get("BOT_NAME") or dotenv.get("BOT_NAME") or _product_display_name(),
+                              _DONE_NOTICE_MAX_SIGNATURE_NAME_CHARS) or _product_display_name()
     owner = _reduce_notice_text(os.environ.get("OWNER_NAME") or dotenv.get("OWNER_NAME") or "Owner",
                                 _DONE_NOTICE_MAX_SIGNATURE_NAME_CHARS) or "Owner"
     return f"\n\n--\n{bot}, {owner} AI asszisztense"

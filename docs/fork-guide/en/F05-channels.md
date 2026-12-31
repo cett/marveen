@@ -1,6 +1,6 @@
 # F05 Channel configuration
 
-Marveen supports three channel types: **Telegram**, **Slack**, and **Discord**. Only one channel can be active at a time, set by the `CHANNEL_PROVIDER` value (`telegram`, `slack`, or `discord`).
+The system supports three channel types: **Telegram**, **Slack**, and **Discord**. Only one channel can be active at a time, set by the `CHANNEL_PROVIDER` value (`telegram`, `slack`, or `discord`).
 
 The install wizard configures the channel automatically. This chapter covers manual setup, troubleshooting, and advanced options.
 
@@ -205,7 +205,7 @@ Fleet agent channel settings can be managed from the dashboard Agents page.
 
 ### Bot does not respond after startup
 
-1. Check the channels service log: `journalctl --user -u marveen-channels -f` (Linux) or `cat ~/Library/Logs/Marveen/channels.log` (macOS)
+1. Check the channels service log: `tail -n 100 store/channels.log store/channels.error.log` in the install directory (macOS and Linux)
 2. Verify the bot token is valid (Telegram: `curl https://api.telegram.org/bot<token>/getMe`)
 3. For Slack: confirm the managed-settings file exists and has `"channelsEnabled": true`
 4. Run `bash scripts/doctor.sh`

@@ -23,8 +23,11 @@ import {
   getUpdateStatus,
   type UpdateCommit,
 } from '../web/update-checker.js'
+import { PRODUCT } from '../product.js'
 
 const originalFetch = globalThis.fetch
+// The fallback repo is whatever product.json says, as owner/repo.
+const PRODUCT_SLUG = PRODUCT.repoUrl.replace('https://github.com/', '')
 
 function jsonResponse(status: number, body: unknown): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => body } as unknown as Response
@@ -71,14 +74,20 @@ describe('parseGitHubRemote', () => {
     expect(parseGitHubRemote()).toBe('cett/marveen')
   })
 
-  it('falls back to the default remote when the url is not a github.com remote', () => {
+  it('falls back to the product repo (product.json) when the url is not a github.com remote', () => {
     mockExecFileSync.mockReturnValue('https://gitlab.com/someone/else.git\n')
-    expect(parseGitHubRemote()).toBe('Szotasz/marveen')
+    expect(parseGitHubRemote()).toBe(PRODUCT_SLUG)
   })
 
-  it('falls back to the default remote when git fails', () => {
+  it('falls back to the product repo (product.json) when git fails', () => {
     mockExecFileSync.mockImplementation(() => { throw new Error('no remote configured') })
-    expect(parseGitHubRemote()).toBe('Szotasz/marveen')
+    expect(parseGitHubRemote()).toBe(PRODUCT_SLUG)
+  })
+
+  it('a git remote wins over the product repo', () => {
+    mockExecFileSync.mockReturnValue('https://github.com/Owner/Other.git\n')
+    expect(parseGitHubRemote()).toBe('Owner/Other')
+    expect(PRODUCT_SLUG).not.toBe('Owner/Other')
   })
 })
 

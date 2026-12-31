@@ -894,6 +894,18 @@ function liveInputBox(pane: string): string | null {
   return pane.split('\n').slice(bounds.topSep + 1, bounds.bottomSep).join('\n')
 }
 
+/** The rows of the live input box without the leading prompt sign (a scrolled box has none). Null when there is no box. */
+export function liveInputBoxText(pane: string): string | null {
+  return liveInputBox(pane)?.replace(/^\s*\u276F/, '') ?? null
+}
+
+/** True only when the pane is idle AND its live input box holds nothing but the prompt sign. False whenever in doubt. */
+export function paneBoxVerifiedEmpty(pane: string | null): boolean {
+  if (!pane || detectPaneState(pane) !== 'idle') return false
+  const box = liveInputBox(pane)
+  return box != null && box.replace(/[\s\u276F]/g, '') === ''
+}
+
 // Marker strings from prompt-safety.ts preambles. We do NOT import them
 // to keep this module dependency-free for unit testing; the markers
 // here are stable opening phrases pinned to the first sentence of each

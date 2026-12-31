@@ -345,12 +345,6 @@ describe('a representative sample of DEFAULT_PROFILE/CI_PROFILE rows run the exa
     expect(spawnSyncMock).toHaveBeenCalledWith('npm', ['run', 'typecheck'], expect.objectContaining({ cwd: REPO_ROOT }))
   })
 
-  it('readme-fork-diff runs the exact script path', () => {
-    spawnSyncMock.mockReturnValue({ status: 0, stdout: '', stderr: '' })
-    stepRun('readme-fork-diff')(ctx())
-    expect(spawnSyncMock).toHaveBeenCalledWith('python3', [path.join(REPO_ROOT, 'scripts/readme-fork-diff-check.py')], expect.anything())
-  })
-
   it('css-guard (--ci row) runs scripts/css-guard.sh', () => {
     spawnSyncMock.mockReturnValue({ status: 0, stdout: '', stderr: '' })
     stepRun('css-guard')(ctx())

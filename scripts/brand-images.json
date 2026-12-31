@@ -1,0 +1,27 @@
+{
+  "images": {
+    "banner.png": "1075f283142b56686aac3a55ee58ac52c8cee103d2bf4f0474ce869cc7868203",
+    "web/avatars/01_robot.png": "8db374e77eb22c93d6029c17948cee4aeddec9be9adb3e30f2afd302bbf4ce06",
+    "web/avatars/02_wizard_girl.png": "376f98cbdb24b24b55b89869c649c1eefaf5ede8457d56865decf8559007f14b",
+    "web/avatars/03_knight.png": "3573069ae952857d1371a8eba7803ad60fc21bd1156abdc1f2672e1ddb9b734a",
+    "web/avatars/04_ninja.png": "ead2a5b043cd66d88f2350f3d4bd8bea5825b7c540c0dc49675c18c285fd6cae",
+    "web/avatars/05_pirate.png": "3ae8261d537e659afd0fd3d403050de921aee78b024a3bd4f51d0c47b2a96da5",
+    "web/avatars/06_scientist_girl.png": "f02e975286bf028c4612b08e4e161006bf159a6d5a7699cf86b6f044241d5f4c",
+    "web/avatars/07_astronaut.png": "fab75dc6668e8edf9cc5b51479c90881b6ce4a162df19b054d07351355d79de1",
+    "web/avatars/08_viking.png": "1f812cfcef7f9d0777a00694e54c77e40c47827f873a06ec3cdd08655efdc003",
+    "web/avatars/09_cowgirl.png": "744992bb8809620fe7ff180e6e828e0b9e892e34393d6b901ae45a8fc0726418",
+    "web/avatars/10_detective.png": "5d297370af2714b148f7abcaefdabd4ce106556e5d3aad31231318c1452330a3",
+    "web/avatars/11_chef.png": "55663d05620d6f7a7ac5011331af53935aa5a0bc4586c3127b0b3b878446da81",
+    "web/avatars/12_witch.png": "0b4a092f677a67826c1b37878b288a6979baa23dfbe93e3aa57aa366881d8918",
+    "web/avatars/13_samurai.png": "e8237ff334ab419817c91e5b66cba25fd7f601139ca7118080f9ec375d982f27",
+    "web/avatars/14_fairy_girl.png": "de60a18cb0fcd3807b1bd5ec40472751df8c65d5cd0e22d2a12034b6e67b448b",
+    "web/avatars/15_firefighter.png": "3eed0846c4ace9cfa4c0da25b403bfedd64502073ce081ac3fe0f4cf72dc7b62",
+    "web/avatars/16_punk_girl.png": "5671a974d166e293a3c1be9000c581b0f090d72d14fed0b5a9eb7768fc693150",
+    "web/avatars/17_explorer.png": "c8a245c5805903ecdd84036e20bf75d24fb655091d5229e77280dcf2ff9b737a",
+    "web/avatars/18_dj.png": "a1976841d5645d74abcdf2852a4e652f4dd7827e0fa5ca1ec7f834bf092043e7",
+    "web/avatars/19_princess.png": "2e4673fc588a1fcb90942b9b2f92331c1cd94605d354ccd03ce3b5d0860285d3",
+    "web/avatars/20_alien.png": "02d36f76372e126e31af72659fcf14921225ceb6bd974e38e8816d1056520ac2",
+    "web/icons/icon-192.png": "585d12d1fd6b9db857477c1fb87c15bb3da1b3bdac63ba57692efcb1e451e263",
+    "web/icons/icon-512.png": "bee5ffadecd3de04ded5ac9d4d7ad729949396bd763456428f5cebc7f7276d02"
+  }
+}
