@@ -64,6 +64,12 @@ Earlier entries are in the git history of this file.
 - **[Fix]** When a scheduled prompt stayed unsent in the input box and had to be cleared, the run was lost without a trace. It is now queued again for up to 60 minutes from its first start, and after that it is recorded as lost and shown on the dashboard. A run is queued again, or sent again with Enter, only when the text in the box shows that it has not started. When only the end of the prompt is left and that cannot be told, the run is recorded as lost and shown on the dashboard, so it never starts twice.
 - **[Fix]** A stuck prompt is also recognised when it wraps over several lines or the input box has scrolled.
 
+### A tool that compares the catalogs of two PostgreSQL databases
+
+- `scripts/pg-catalog-compare.ts` reads two databases in read-only transactions and fails on every difference that is not in the declared rename map. With `--catalog-only` it reads no table row, for use on a live database.
+- A database made by the old migration chain is refused with a message that names the situation, when the build ships a new first migration. This build still ships the old chain, so nothing changes for a running install.
+- A memory saved by the conversation capture or the daily digest carries the configured main agent id instead of the column default.
+
 ### The application takes its visible name from `product.json`
 
 `product.json` at the repository root now holds the display name and the repository URL (the new name is described above). The dashboard title, the iOS title, the top bar, the sidebar name and letter mark, the manifest and the language strings follow it, and `BRAND_NAME` and `BOT_NAME` in the environment still go before it. An empty `BRAND_NAME=` or `BOT_NAME=` line now counts as unset instead of blanking the name. Server messages that do not need the name no longer carry it.
