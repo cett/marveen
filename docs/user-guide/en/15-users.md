@@ -217,11 +217,14 @@ For high-risk MCP servers (`hetzner`, `github`, `gitlab`, `filesystem`, `ga4` fa
 
 > The steps below become actionable once tenant enforcement is enabled.
 
+The partner gets an `agent`-role token scoped to its own `tenant_id`, and it can only see data in that scope (see [Roles and permissions](#roles-and-permissions)).
+
 1. **Define a tenant identifier** -- a unique, URL-safe slug (e.g. `acme-corp`).
 2. **Create the tenant** on the Tenants tab.
-3. **Generate an agent token** for the partner (Tokens tab) with a 90-day expiry.
-4. **Isolation test** -- query `default` tenant memories with the new token: expect an empty list.
-5. **Agree on a rotation process** with the partner (at least 2 weeks before expiry).
+3. **Generate an agent token** for the partner (Tokens tab) with a 90-day expiry. Through the API this is `expires_in_days` (e.g. `90`); the route rules are in [Token routes and rules](#token-routes-and-rules).
+4. **Deliver the token over a secure channel**, not in plaintext email.
+5. **Isolation test** -- query `default` tenant memories with the new token: expect an empty list.
+6. **Agree on a rotation process** with the partner (at least 2 weeks before expiry). Rotating (`POST /api/v1/admin/tokens/<id>/rotate`) revokes the old value at once, so deliver the new one right after the call.
 
 ---
 

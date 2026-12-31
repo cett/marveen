@@ -171,15 +171,7 @@ bash scripts/agent-api.sh --token operator POST /api/v1/admin/tokens/<id>/rotate
 bash scripts/agent-api.sh --token operator DELETE /api/v1/admin/tokens/<id>/revoke
 ```
 
-### B2B partner beléptetése
-
-Egy külső partner (B2B tenant) alapvetően az `agent` szerepkörrel kap tokent, és a saját `tenant_id`-jére szűrt adatokat lát. A beléptetési folyamat:
-
-1. Tenant felvétele az admin felületen (Beállítások > Tenantok)
-2. `agent` token generálása a partner számára (lejárattal, `expires_in_days`, pl. 90)
-3. A tokent biztonságos csatornán kell átadni (nem emailben nyílt szövegként)
-4. Izolációs teszt: az új tokennel egy `default` tenant memória lekérdezésének üres listát kell adnia
-5. Rotációs folyamat egyeztetése: új token igénylése lejárat előtt legalább 2 héttel. A rotálás (`POST .../rotate`) a régi értéket azonnal visszavonja, ezért az újat a hívás után rögtön át kell adni
+A partner beléptetése (tokenátadás, izolációs teszt, rotálás) a [15 - Felhasználók](15-felhasznalok.md#b2b-partner-bevezetési-lépések-tervezett) fejezetben van leírva.
 
 ### RBAC-mód, shadow-napló és visszaállítás
 

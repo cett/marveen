@@ -171,15 +171,7 @@ bash scripts/agent-api.sh --token operator POST /api/v1/admin/tokens/<id>/rotate
 bash scripts/agent-api.sh --token operator DELETE /api/v1/admin/tokens/<id>/revoke
 ```
 
-### Onboarding a B2B partner
-
-An external partner (B2B tenant) receives an `agent`-role token scoped to their own `tenant_id` and can only see data in that scope. Onboarding steps:
-
-1. Create the tenant in the admin UI (Settings > Tenants)
-2. Generate an `agent` token with an expiry (`expires_in_days`, e.g. 90)
-3. Deliver the token over a secure channel (not in plaintext email)
-4. Isolation test: a query for a `default` tenant memory using the new token must return an empty list
-5. Agree on a rotation process: the partner should request a new token at least 2 weeks before expiry. Rotating (`POST .../rotate`) revokes the old value at once, so deliver the new one right after the call
+Partner onboarding (token delivery, isolation test, rotation) is described in [15 - Users](15-users.md#b2b-partner-onboarding-steps-planned).
 
 ### RBAC mode, shadow log and rollback
 

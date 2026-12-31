@@ -217,11 +217,14 @@ A magas kockázatú MCP-szerverek (`hetzner`, `github`, `gitlab`, `filesystem`, 
 
 > Az alábbi lépések a tenant-enforcement bekapcsolása után válnak elvégezhetővé.
 
+A partner `agent` szerepkörű tokent kap a saját `tenant_id`-jével, és csak az adott scope adatait látja (lásd: [Szerepkörök és jogosultságok](#szerepkörök-és-jogosultságok)).
+
 1. **Tenant-azonosító meghatározása** -- egyedi, URL-biztos slug (pl. `acme-corp`).
 2. **Tenant létrehozása** a Tenantok fülön.
-3. **Agent token generálása** a partnernek (Tokenek fül), 90 napos lejárattal.
-4. **Izolációs teszt** -- az új tokennel lekérdezni a `default` tenant memóriát: üres listát kell kapni.
-5. **Rotációs folyamat egyeztetése** a partnerrel (legalább 2 héttel lejárat előtt).
+3. **Agent token generálása** a partnernek (Tokenek fül), 90 napos lejárattal. API-n ez az `expires_in_days` (pl. `90`); az útvonalak szabályai a [Token útvonalak és szabályok](#token-útvonalak-és-szabályok) alatt vannak.
+4. **A token átadása biztonságos csatornán**, nem nyílt szövegű emailben.
+5. **Izolációs teszt** -- az új tokennel lekérdezni a `default` tenant memóriát: üres listát kell kapni.
+6. **Rotációs folyamat egyeztetése** a partnerrel (legalább 2 héttel lejárat előtt). A rotálás (`POST /api/v1/admin/tokens/<id>/rotate`) a régi értéket azonnal visszavonja, ezért az újat a hívás után rögtön át kell adni.
 
 ---
 
