@@ -11,6 +11,11 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: cd00e7d54aadf38020b01709e16f6102bb1d0451 -->
 
+### A scheduled prompt stuck in the input box is no longer lost
+
+- **[Fix]** When a scheduled prompt stayed unsent in the input box and had to be cleared, the run was lost without a trace. It is now queued again for up to 60 minutes from its first start, and after that it is recorded as lost and shown on the dashboard. When several runs end with the same text, only the latest one is queued again, so a finished run does not start twice.
+- **[Fix]** A stuck prompt is also recognised when it wraps over several lines or the input box has scrolled.
+
 ### Provider API keys stay out of the process list
 
 - **[Security]** The API key of an agent with its own key, and the DeepSeek and OpenRouter keys, were part of the command line that starts the session, so every local user could read them in the process list. The key now goes through a 0600 file under `store/runtime-secrets`, which the starting shell reads and deletes. When the file is missing or empty the session does not start, with a message, instead of running without a key. Sessions already running keep their old command line until they are restarted. `backup.sh` never archives these files.
