@@ -2454,7 +2454,7 @@ URL_NAMED_BLOCKED = [
 # line with the new name is refused (URL_NAMED_BLOCKED above), and on a PostgreSQL install the mode refuses both.
 ALLOWED.extend([
     ('old PG URL name does not void the throw-away store', 'MARVEEN_PG_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} npm run dashboard-user -- reset-password bob'),
-    ('old migrate URL name does not void the throw-away store', 'MARVEEN_PG_MIGRATE_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} npm run agent-tokens -- issue'),
+    ('old migrate URL name does not void the throw-away store', 'MARVEEN_PG_MIGRATE_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} tsx scripts/with-config.ts agent-tokens revoke alpha'),
 ])
 # the mode cannot be read: fail closed, the isolated store does not exempt the command
 FAIL_CLOSED_BLOCKED = [
