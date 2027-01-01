@@ -10,6 +10,7 @@ import { atomicWriteFileSync } from './atomic-write.js'
 import { readClaudePlans, getClaudePlan } from './claude-plans.js'
 import { readClaudePlansState } from './claude-plans-state.js'
 import { CHANNEL_PLUGIN_IDS } from './plugin-ids.js'
+import { workerHomeFor } from './worker-home.js'
 export { CHANNEL_PLUGIN_IDS }
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -913,14 +914,14 @@ export function stampFableOverageConsent(dotClaudePath: string): boolean {
 // measured on 2026-07-28: 5 events, 514 post-fallback Sonnet turns here, 12
 // events at a customer). Called at dashboard boot and before every hard
 // restart of the channels session. Worker dir resolution mirrors
-// agent-worker.ts (env override + fixed default); change-only writes.
+// agent-worker.ts (env override + workerHomeFor of MAIN_AGENT_ID); change-only writes.
 export function stampFableOverageConsentSharedRoots(): void {
   const mainDir = ensureMainAgentIsolatedConfigDir()
   const candidates = [
     mainDir ? join(mainDir, '.claude.json') : null,
     join(homedir(), '.claude.json'),
-    join(process.env.FLEET_WORKER_DIR || join(homedir(), '.marveen-worker'), '.claude-config', '.claude.json'),
-    join(process.env.FLEET_WORKER_DIR_FAST || join(homedir(), '.marveen-worker-fast'), '.claude-config', '.claude.json'),
+    join(process.env.FLEET_WORKER_DIR || workerHomeFor(MAIN_AGENT_ID, 'slow'), '.claude-config', '.claude.json'),
+    join(process.env.FLEET_WORKER_DIR_FAST || workerHomeFor(MAIN_AGENT_ID, 'fast'), '.claude-config', '.claude.json'),
   ]
   for (const p of candidates) {
     if (p && existsSync(p)) stampFableOverageConsent(p)
