@@ -18,7 +18,9 @@ Earlier entries are in the git history of this file.
 ### Environment variables: `FLEET_` names only
 
 - **Breaking.** The application, the scripts and the installers read the `FLEET_` names only. The former `MARVEEN_` names are ignored, without a warning or a refusal at start. Rename every such key before updating: in `.env`, secret mount file names, launchd plists, systemd units, the env blocks of settings and MCP files, shell start files and command schedules.
-- Until the gate files are renamed in a following change, the gates still read the former names. The two changes are deployed together.
+- The gates and hooks read the same `FLEET_` names. Their decisions do not change, and a former name no longer grants or exempts anything.
+- **Breaking.** The default database (`fleet`), the database roles (`fleet_owner`, `fleet_app`, `fleet_backup`, `fleet_drill`), the passfile names and the dump prefix (`fleet-`) are new, and the migration chain is one baseline. An existing database needs the steps of `scripts/cutover/OUTSIDE-STEPS.md` first. Dumps with the former prefix are neither listed nor deleted.
+- **Breaking.** The main agent's default id is `fleetward`. An install that has `MAIN_AGENT_ID` in `.env` keeps its id; one that does not must add its current id before updating.
 - New: `scripts/cutover/env-leftover-check.sh` lists the places that still hold a former key, by key name only, and reports a place it cannot read as a failure.
 
 ### Upgrade-only code removed
