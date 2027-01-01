@@ -15,6 +15,7 @@ import {
   FLEET_OAUTH_TOKEN_PATH,
 } from './agent-process.js'
 import { withSessionSendLock } from './session-send-lock.js'
+import { workerHomeFor } from './worker-home.js'
 import { applyWorkerGateHooks } from './worker-hooks.js'
 import { AGENT_SESSION_ENV } from '../agent-session-guard.js'
 import { readClaudeCodeOauthJson } from './claude-credentials.js'
@@ -82,20 +83,8 @@ export interface WorkerCtx {
   lastStuckAlert: number
 }
 
-/**
- * Default worker home for an agent id. Derived from MAIN_AGENT_ID exactly like
- * the session name (WORKERHOME1): a sandbox or renamed install booted with its
- * own MAIN_AGENT_ID must never resolve to -- and write into -- the default
- * install's live worker config dir (the 2026-07-28 same-host sandbox boot
- * seeded credentials into the live ~/.marveen-worker/.claude-config this way).
- * An install that sets MAIN_AGENT_ID=marveen keeps the historical .marveen-worker
- * path, so existing installs see no migration and their Keychain path-hash
- * (configDirKeychainService) is unchanged; any other id derives its own dir,
- * which hashes to its own Keychain service automatically.
- */
-export function workerHomeFor(agentId: string, variant: 'slow' | 'fast'): string {
-  return join(homedir(), `.${agentId}-worker${variant === 'fast' ? '-fast' : ''}`)
-}
+// workerHomeFor lives in worker-home.ts (shared with agent-process-config.ts); re-exported for the existing callers.
+export { workerHomeFor } from './worker-home.js'
 
 /**
  * WEB_ONLY=true marks a staging/preview instance that must not touch the live
