@@ -2,14 +2,14 @@
 """Unit tests for scripts/hooks/ledger_lib.py's main_agent_id().
 
 #927: main_agent_id() resolves MAIN_AGENT_ID env -> <install>/.env ->
-hardcoded "marveen", but the third arm used to be silent. On a renamed
+hardcoded "fleetward", but the third arm used to be silent. On a renamed
 install running from an environment where the env var is unset AND .env is
 unreadable (e.g. a worktree without the install's .env alongside it), the
 function would quietly resolve to the wrong id -- a caller like the
 destructive-gate coordinator-allowlist then compares against the wrong name
 with nothing in the logs to explain a resulting misjudgement. These tests
 pin: the env and .env arms still return their value with no warning, and the
-fallback arm still returns "marveen" (behavior unchanged) but now also
+fallback arm still returns the default id but now also
 writes a stderr warning naming the resolved fallback.
 """
 import importlib.util
@@ -51,7 +51,7 @@ class TestMainAgentId(unittest.TestCase):
                         self.assertEqual(ledger_lib.main_agent_id(), "from-dotenv")
                     self.assertEqual(buf.getvalue(), "")
 
-    def test_silent_fallback_now_warns_on_stderr_but_keeps_returning_marveen(self):
+    def test_silent_fallback_now_warns_on_stderr_but_keeps_returning_the_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             # No .env file at all in this install dir, and no env var.
             with patch.dict(os.environ, {}, clear=False):
@@ -60,9 +60,9 @@ class TestMainAgentId(unittest.TestCase):
                     buf = io.StringIO()
                     with redirect_stderr(buf):
                         result = ledger_lib.main_agent_id()
-                    self.assertEqual(result, "marveen")
+                    self.assertEqual(result, "fleetward")
                     self.assertIn("MAIN_AGENT_ID", buf.getvalue())
-                    self.assertIn("marveen", buf.getvalue())
+                    self.assertIn("fleetward", buf.getvalue())
 
     def test_unreadable_env_file_also_warns_and_falls_back(self):
         # A .env that exists but has no MAIN_AGENT_ID line -- same silent-
@@ -76,12 +76,12 @@ class TestMainAgentId(unittest.TestCase):
                     buf = io.StringIO()
                     with redirect_stderr(buf):
                         result = ledger_lib.main_agent_id()
-                    self.assertEqual(result, "marveen")
+                    self.assertEqual(result, "fleetward")
                     self.assertIn("MAIN_AGENT_ID", buf.getvalue())
 
     def test_fallback_never_raises(self):
         # Hooks depend on this fallback firing cleanly -- an exception here
-        # would break every caller that relies on the "marveen" default.
+        # would break every caller that relies on the default id.
         with tempfile.TemporaryDirectory() as tmp:
             with patch.dict(os.environ, {}, clear=False):
                 os.environ.pop("MAIN_AGENT_ID", None)
