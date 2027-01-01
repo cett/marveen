@@ -62,7 +62,7 @@ printf 'localhost:5432:marveen:marveen_drill:%s\n' "$MARK" > "$HOME_T/.pgpass-ma
 chmod 600 "$HOME_T/.pgpass-marveen-backup" "$HOME_T/.pgpass-marveen-drill"
 UNITS="dashboard channels channel-watchdog channel-keepalive-probe telegram-progress-watchdog"
 for u in $UNITS; do
-  printf '<plist><string>MARVEEN_STATE</string><string>%s</string></plist>\n' "$MARK" > "$HOME_T/Library/LaunchAgents/com.fixture.$u.plist"
+  printf '<plist><string>MARVEEN_STORE_DIR</string><string>%s</string></plist>\n' "$MARK" > "$HOME_T/Library/LaunchAgents/com.fixture.$u.plist"
   echo "com.fixture.$u" >> "$ST/loaded"
 done
 
@@ -321,7 +321,7 @@ check "files env again: live tree unchanged" "$before" "$(tree_of "$LIVE")"
 
 run "files plists apply" 0 -- "$SCRIPTS/window-files.sh" plists --home "$HOME_T" --backup "$BK" --apply
 check "files plists: progress watchdog moved" "no" "$(exists "$HOME_T/Library/LaunchAgents/com.fixture.telegram-progress-watchdog.plist")"
-check "files plists: other plist renamed" "1" "$(grep -c 'FLEET_STATE' "$HOME_T/Library/LaunchAgents/com.fixture.dashboard.plist" || true)"
+check "files plists: other plist renamed" "1" "$(grep -c 'FLEET_STORE_DIR' "$HOME_T/Library/LaunchAgents/com.fixture.dashboard.plist" || true)"
 before="$(tree_of "$HOME_T")"
 run "files plists again: already done" 0 -- "$SCRIPTS/window-files.sh" plists --home "$HOME_T" --backup "$BK" --apply
 check "files plists again: home tree unchanged" "$before" "$(tree_of "$HOME_T")"
