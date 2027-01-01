@@ -162,8 +162,9 @@ backup() {
   done
 
   # The database is still the old one, with no blocker, and the .env is still the old one.
+  # Both streams of the preflight are read here and never printed: only the checks below report on them.
   local status=0 out
-  out="$(bash "$HERE/cutover.sh" preflight --host "$WIN_HOST" --port "$WIN_PORT" --database marveen --superuser "$WIN_SUPERUSER")" || status=$?
+  out="$(bash "$HERE/cutover.sh" preflight --host "$WIN_HOST" --port "$WIN_PORT" --database marveen --superuser "$WIN_SUPERUSER" 2>&1)" || status=$?
   [ "$status" = 0 ] || win_fail "preflight"
   printf '%s\n' "$out" | grep -q '^state: OLD$' || win_fail "preflight-state"
   if printf '%s\n' "$out" | grep -q '^BLOCKER: '; then win_fail "preflight-blocker"; fi

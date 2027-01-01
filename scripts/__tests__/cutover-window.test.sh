@@ -21,6 +21,9 @@ MARK='SECRETMARK-7f3a'
 LIVE="$ROOT/live"; HOME_T="$ROOT/home"; BK="$ROOT/backup"; BK2="$ROOT/bk2"; BK3="$ROOT/bk-empty"
 STUBS="$ROOT/stubs"; ST="$ROOT/state"; KIT="$ROOT/kit/scripts/cutover"
 export ST
+# A private TMPDIR: a dry run must leave nothing in it, and a run must leave nothing behind (R11).
+mkdir -p "$ROOT/tmpdir"
+tmp_files() { find "$ROOT/tmpdir" -type f | wc -l | tr -d ' '; }
 mkdir -p "$STUBS" "$ST" "$HOME_T/Library/LaunchAgents" "$LIVE/.claude" "$LIVE/store" "$LIVE/dist" \
   "$LIVE/agents/agent-a" "$LIVE/agents/agent-b" "$LIVE/scripts" "$BK" "$BK2" "$BK3" "$KIT"
 
@@ -29,6 +32,8 @@ cp "$SCRIPTS"/window-*.sh "$KIT/"
 cat > "$KIT/cutover.sh" <<'EOF'
 #!/bin/bash
 echo "state: $(cat "$ST/state" 2>/dev/null || echo OLD)"
+echo "PREFLIGHT-NOISE" >&2
+if [ -f "$ST/blocker-stderr" ]; then echo "BLOCKER: fake" >&2; fi
 EOF
 echo "select 1;" > "$KIT/sequences.sql"
 chmod 755 "$KIT"/*.sh
@@ -89,6 +94,11 @@ EOF
 mkstub plutil <<'EOF'
 exit 0
 EOF
+# mktemp is logged (and still run), so a dry run that creates any temp file shows in calls.log while it runs (R11).
+REAL_MKTEMP="$(command -v mktemp)"
+mkstub mktemp <<EOF
+exec "$REAL_MKTEMP" "\$@"
+EOF
 REAL_SHA="$(command -v shasum || command -v sha256sum)"
 if [ "$(basename "$REAL_SHA")" = shasum ]; then SHA_BODY='exec "'"$REAL_SHA"'" "$@"'; else SHA_BODY='[ "$1" = -a ] && shift 2; exec "'"$REAL_SHA"'" "$@"'; fi
 mkstub shasum <<EOF
@@ -129,7 +139,7 @@ OUT="$ROOT/out.txt"
 run() {
   local name="$1" want="$2"; shift 3
   : > "$ST/calls.log"
-  env -i PATH="$STUBS:/usr/bin:/bin" HOME="$HOME_T" ST="$ST" WIN_LABEL_PREFIX=com.fixture TMUX="${TMUX_VALUE:-}" bash "$@" > "$OUT" 2>&1
+  env -i PATH="$STUBS:/usr/bin:/bin" HOME="$HOME_T" ST="$ST" TMPDIR="$ROOT/tmpdir" WIN_LABEL_PREFIX=com.fixture TMUX="${TMUX_VALUE:-}" bash "$@" > "$OUT" 2>&1
   local rc=$?
   check "$name: exit" "$want" "$rc"
   if grep -q "$MARK" "$OUT"; then fail "$name: secret marker printed"; else pass "$name: no secret in output"; fi
@@ -219,6 +229,7 @@ check "backup dry run: no mutating call" "0" "$(calls_mutating)"
 run "backup apply" 0 -- "$KIT/window-backup.sh" backup "${BA[@]}" --apply
 check "backup apply: DONE written" "yes" "$(exists "$RUN/DONE")"
 check "backup apply: dump hashed" "yes" "$(exists "$RUN/marveen-window.dump.sha256")"
+check "backup apply: preflight output is not printed (R12)" "0" "$(grep -c PREFLIGHT-NOISE "$OUT" || true)"
 check "backup apply: superuser pg_dumpall without -w" "1" "$(grep -c 'pg_dumpall --globals-only.* -U s$' "$ST/calls.log" || true)"
 check "backup apply: backup role dump with -w" "1" "$(grep -c '^pg_dump -w ' "$ST/calls.log" || true)"
 before="$(tree_of "$BK")"
@@ -236,6 +247,11 @@ mkdir -p "$BK2"
 run "record into a second folder" 0 -- "$KIT/window-backup.sh" record --live "$LIVE" --home "$HOME_T" --backup "$BK2" --host h --port 5432 --superuser s --apply
 run "backup refused when the state is not OLD" 1 -- "$KIT/window-backup.sh" backup --live "$LIVE" --home "$HOME_T" --backup "$BK2" --host h --port 5432 --superuser s --apply
 echo OLD > "$ST/state"
+touch "$ST/blocker-stderr"
+run "backup refused when BLOCKER comes on the preflight's stderr" 1 -- "$KIT/window-backup.sh" backup --live "$LIVE" --home "$HOME_T" --backup "$BK2" --host h --port 5432 --superuser s --apply
+check "backup stderr BLOCKER: FAILED step=preflight-blocker" "1" "$(grep -c 'FAILED step=preflight-blocker' "$OUT" || true)"
+check "backup stderr BLOCKER: the line is not printed (R12)" "0" "$(grep -c 'BLOCKER' "$OUT" || true)"
+rm -f "$ST/blocker-stderr"
 BK2_ARGS=(--live "$LIVE" --home "$HOME_T" --backup "$BK2" --host h --port 5432 --superuser s)
 touch "$ST/fail-pg_dump"
 run "backup: a failing dump stops at that step" 1 -- "$KIT/window-backup.sh" backup "${BK2_ARGS[@]}" --apply
@@ -263,6 +279,8 @@ cp "$LIVE/agents/agent-b/.env" "$ROOT/env-b.before"
 before="$(tree_of "$HOME_T")"
 run "files passfiles dry run" 0 -- "$SCRIPTS/window-files.sh" passfiles --home "$HOME_T"
 check "files passfiles dry run: home tree unchanged" "$before" "$(tree_of "$HOME_T")"
+check "files passfiles dry run: no temp file (R11)" "0" "$(tmp_files)"
+check "files passfiles dry run: no mktemp call (R11)" "0" "$(grep -c '^mktemp' "$ST/calls.log" || true)"
 run "files passfiles apply" 0 -- "$SCRIPTS/window-files.sh" passfiles --home "$HOME_T" --apply
 check "files passfiles: backup database is *, role renamed (R7)" "1" "$(grep -c "localhost:5432:\*:fleet_backup:" "$HOME_T/.pgpass-fleet-backup" || true)"
 check "files passfiles: comment kept" "1" "$(grep -c '# a comment' "$HOME_T/.pgpass-fleet-backup" || true)"
@@ -278,6 +296,8 @@ check "files env refused: .env untouched" "0" "$(cmp -s "$ROOT/env.before" "$LIV
 before="$(tree_of "$LIVE")"
 run "files env dry run" 0 -- "$SCRIPTS/window-files.sh" env --live "$LIVE" --home "$HOME_T" --backup "$BK"
 check "files env dry run: live tree unchanged" "$before" "$(tree_of "$LIVE")"
+check "files env dry run: no temp file (R11)" "0" "$(tmp_files)"
+check "files env dry run: no mktemp call (R11)" "0" "$(grep -c '^mktemp' "$ST/calls.log" || true)"
 
 # R5: the third file (agent-b) differs from its saved original. Nothing may be written, not even the first two files.
 echo "edited" >> "$LIVE/agents/agent-b/.env"
@@ -318,6 +338,19 @@ run "restore after a record without a backup is refused" 1 -- "$SCRIPTS/window-f
 check "restore refused: no OK line" "0" "$(grep -c '^OK ' "$OUT" || true)"
 check "restore refused: FAILED step=no-done-marker" "1" "$(grep -c 'FAILED step=no-done-marker' "$OUT" || true)"
 
+echo "window-files: a password with @ is refused and not printed"
+mkdir -p "$ROOT/live-at" "$ROOT/bk-at/run-20200101-000000"
+printf 'MARVEEN_PG_URL=postgres://marveen_app:%s@x@127.0.0.1:5432/marveen\n' "$MARK" > "$ROOT/live-at/.env"
+cp "$ROOT/live-at/.env" "$ROOT/bk-at/run-20200101-000000/env.old"
+echo run-20200101-000000 > "$ROOT/bk-at/current-run"
+: > "$ROOT/bk-at/run-20200101-000000/DONE"
+before="$(tree_of "$ROOT/live-at")"
+run "files env: a PG password with @ is converted and its rest is not printed (S1)" 0 -- "$SCRIPTS/window-files.sh" env --live "$ROOT/live-at" --home "$HOME_T" --backup "$ROOT/bk-at" --apply
+check "files env @: summary prints the host, user and database" "1" "$(grep -c 'host=127.0.0.1:5432 user=fleet_app db=fleet' "$OUT" || true)"
+check "files env @: password kept, role and database renamed" "1" "$(grep -c "fleet_app:${MARK}@x@127.0.0.1:5432/fleet" "$ROOT/live-at/.env" || true)"
+check "files env @: no password fragment printed" "0" "$(grep -c '@x' "$OUT" || true)"
+
 echo
+check "no temp file is left in TMPDIR at the end (R11)" "0" "$(tmp_files)"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" = 0 ]
