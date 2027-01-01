@@ -35,7 +35,7 @@ Earlier entries are in the git history of this file.
   - span and log attributes: `marveen.agent.id` -> `fleet.agent.id`, `marveen.tenant.id` -> `fleet.tenant.id`, `marveen.actor.hash` -> `fleet.actor.hash`, `marveen.gate`, `marveen.gate.decision`, `marveen.gate.reason` -> `fleet.gate*`, `marveen.mcp.server` -> `fleet.mcp.server`, `marveen.mcp.tool` -> `fleet.mcp.tool`, `marveen.token.type` -> `fleet.token.type`, `marveen.duration.source` -> `fleet.duration.source`
   - log events and scopes: `marveen.audit` -> `fleet.audit`, `marveen.app` -> `fleet.app`, `marveen.app.log` -> `fleet.app.log`, `marveen.approval.<event>` -> `fleet.approval.<event>`, `marveen.rbac.<decision>` -> `fleet.rbac.<decision>`, `marveen.hook.<verdict>` -> `fleet.hook.<verdict>`, `marveen.blackboard.<status>` -> `fleet.blackboard.<status>`, `marveen.config.changed` -> `fleet.config.changed`, `marveen.audit.<entity>.<action>` -> `fleet.audit.<entity>.<action>`
 - Dashboards, alerts or a collector filter that match the old names must be moved to the new ones. A rename rule in the collector is the bridge if the change cannot be made at once.
-- Rows already stored with the former duration attribute (`marveen.duration.source`, written by the context watchdog hook) stay readable for the 30-day retention and are exported as `fleet.duration.source`. The hook moves to the new name at the cutover; until then the read alias stays.
+- Rows already stored with the former duration attribute (`marveen.duration.source`, written by the context watchdog hook) stay readable for the 30-day retention and are exported as `fleet.duration.source`. The hook writes the new name; the read alias covers the stored rows.
 
 ### Guides
 
@@ -105,14 +105,7 @@ Test the service scripts after the update: `bash scripts/stop.sh && bash scripts
 ### Plain renames: temporary folder prefixes and OpenTelemetry identity
 
 - Temporary files and folders now start with `fleet-` instead of the former product prefix: the SSH key staging folders, the agent export, import and bundle folders, the MCP list working folder, and the SSH control-socket folder (`$XDG_RUNTIME_DIR/fleet-ssh`, or `/tmp/fleet-ssh-<uid>`). A control master started before the upgrade keeps its old socket until it expires; it is not reused.
-- **[Ops]** The OpenTelemetry resource identity changed: `service.name` is `fleet-dashboard` for the dashboard process and `fleet-agent-<agent id>` for each agent, the instrumentation scope name is `fleet`, and `service.namespace` defaults to `fleet` when `OTEL_SERVICE_NAME` is empty. A dashboard or alert that filters on the old values needs the new ones. The signal names (the metrics, attributes and log events under the former product prefix) are unchanged in this release.
-
-### Fleet environment names: FLEET_ is primary, MARVEEN_ is still accepted
-
-- **[Change]** Four settings now take the `FLEET_` name first: `FLEET_SCRIPTS_DIR`, `FLEET_ENV`, `FLEET_AGENT_TIMEOUT_MS` and `FLEET_SANDBOX_FULL_BOOT`. The old `MARVEEN_` names keep working with the same values. When both forms are set and differ, the process refuses to start and names the two variables, never their values (exit 78). An empty value counts as set.
-- The application reads the new names. The scripts and the gate hooks in `scripts/` still read the `MARVEEN_` names, so the names that scripts read (`MARVEEN_STORE_DIR` and the others) are unchanged in this release. `MARVEEN_STORE_DIR` has no `FLEET_` form yet. `MARVEEN_PG_ALLOW_NEWER_DATABASE` keeps its legacy name only, until the scripts read a `FLEET_` name too.
-- `MARVEEN_AGENT_BACKEND` is unchanged for now: it moves after the agent-process slice merges.
-- The other `MARVEEN_` names are unchanged, and so are the PostgreSQL URLs and the other secrets, which stay `MARVEEN_` only (including `MARVEEN_PG_ALLOW_NEWER_DATABASE`).
+- **[Ops]** The OpenTelemetry resource identity changed: `service.name` is `fleet-dashboard` for the dashboard process and `fleet-agent-<agent id>` for each agent, the instrumentation scope name is `fleet`, and `service.namespace` defaults to `fleet` when `OTEL_SERVICE_NAME` is empty. A dashboard or alert that filters on the old values needs the new ones. The signal names change too, see "Telemetry signal names".
 
 ### The installer re-run keeps the .env it already has
 
@@ -136,7 +129,7 @@ Test the service scripts after the update: `bash scripts/stop.sh && bash scripts
 - Each device key added through Bridge pairing is written to `authorized_keys` with the comment `fleet-remote:<uuid>`. Keys enrolled earlier with `marveen-remote:<uuid>` still work: they can be revoked, and re-pairing the same device replaces them instead of adding a second line.
 - Pairing bundles are still issued with the `marveen-remote/1` format tag, because the external Bridge app has not been confirmed to accept the new tag. The reader accepts both `marveen-remote/1` and `fleet-remote/1` and refuses any other tag.
 - The federation block in `CLAUDE.md` is written between `FLEET-FEDERATION:` markers. An existing `MARVEEN-FEDERATION:` block is replaced in place, and an existing owner-policy anchor is not seeded a second time.
-- The mail credentials file is read from `fleet-mail-ugyfelkod` when that file exists, otherwise from `marveen-mail-ugyfelkod`. `MARVEEN_MAIL_CREDS` still overrides both. Only the existence of the file is checked to pick the path; its content is not read for that. The new file name is in `.gitignore` next to the old one.
+- The mail credentials file is read from `fleet-mail-ugyfelkod` when that file exists, otherwise from `marveen-mail-ugyfelkod`. `FLEET_MAIL_CREDS` overrides both. Only the existence of the file is checked to pick the path; its content is not read for that. The new file name is in `.gitignore` next to the old one.
 - Revoking a key reads `authorized_keys` back after the write. If the line is still there, the revoke fails with an error and does not report success.
 
 ### Provider API keys stay out of the process list
