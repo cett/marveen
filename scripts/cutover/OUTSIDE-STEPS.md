@@ -7,7 +7,7 @@ Rules for every command here:
 
 - No password goes on a command line or into `PGPASSWORD`. `psql` asks for it, or reads the passfile. The two Node
   commands of step 7 cannot ask: they read the passfile.
-- Passfiles and `.env` are edited in an editor, mode `0600`. No script opens them.
+- Passfiles and `.env` are changed by hand in an editor, or by the owner's window scripts: `window-files.sh` (passfiles, env, plists, restore), `window-backup.sh` (record and backup, which copy the env files, passfiles and plists into the backup folder) and `window-units.sh start` (which reads the one `MAIN_AGENT_ID` line to find the session). These are the only scripts that open them. The owner runs them; they print no value, and every file is mode `0600`.
 - Rehearsals never run against the live cluster: roles are cluster wide, a rename there renames the live roles.
 
 `<target>` below stands for `--host <host> --port <port> --superuser <superuser>`, and `<psql target>` for
@@ -66,7 +66,7 @@ A connection lost during `convert` or `revert` is resolved the same way: run `pr
 
 3. `pg_hba.conf`, only if `preflight` named a line: keep a copy, edit, `SELECT pg_reload_conf();`, then
    `SELECT line_number, error FROM pg_hba_file_rules WHERE error IS NOT NULL;` must return nothing.
-4. New passfiles with the new role and database names. Keep the old files. The passwords do not change. The two passfile names are `~/.pgpass-fleet-backup` (the backup role, read by `backup.sh`, `pre-modify-backup.sh` and the restore point) and `~/.pgpass-fleet-drill` (the drill role, read by `pg-restore-drill.sh`); the default database is `fleet`. The database field of the backup role's passfile (`~/.pgpass-fleet-backup`) is `*`: the restore drill reads it too, and its throwaway database name changes every run. The scripts check these files and never open them; create them by hand, mode `0600`.
+4. New passfiles with the new role and database names. Keep the old files. The passwords do not change. The two passfile names are `~/.pgpass-fleet-backup` (the backup role, read by `backup.sh`, `pre-modify-backup.sh` and the restore point) and `~/.pgpass-fleet-drill` (the drill role, read by `pg-restore-drill.sh`); the default database is `fleet`. The database field of the backup role's passfile (`~/.pgpass-fleet-backup`) is `*`: the restore drill reads it too, and its throwaway database name changes every run. The owner creates them with `bash scripts/cutover/window-files.sh passfiles --home <home> --apply` (a dry run first), or by hand, mode `0600`.
 5. `.env`: keep a copy, then change the database URLs and keys. The `MAIN_AGENT_ID` key must stay in the `.env`, with its name and its value unchanged. The stock default is now `fleetward`, so a missing key would silently make the main agent `fleetward`, and the rows stored under the current id would have no owner. A missing key is a NO-GO. Record `GET /api/v1/main-agent` (its `agentId`) before the window starts; after the services start it must return the same id. Any other id is a NO-GO.
 6. One login per role with a passfile; all of them must succeed (skip the last one when there is no drill role).
 
