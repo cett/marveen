@@ -25,7 +25,7 @@ vi.mock('../web/context-guard-store.js', () => ({
   writeContextGuardConfig: vi.fn().mockResolvedValue({ enabled: true, limitPct: 85 }),
 }))
 vi.mock('../web/context-guard-runner.js', () => ({
-  getContextGuardStatus: vi.fn().mockReturnValue([{ name: 'marveen', phase: 'idle', contextPct: 10 }]),
+  getContextGuardStatus: vi.fn().mockReturnValue([{ name: 'agent-main', phase: 'idle', contextPct: 10 }]),
 }))
 vi.mock('../store-watcher.js', () => ({
   startStoreWatcher: vi.fn(),
@@ -82,6 +82,7 @@ import { startAgentProcess, stopAgentProcess, restartAgentProcess } from '../web
 import { gateManualRestart } from '../web/manual-restart-gate.js'
 import { hardRestartMainAgentChannels } from '../web/channel-monitor.js'
 import { logger } from '../logger.js'
+import { MAIN_AGENT_ID } from '../config.js'
 
 function makeCtx(opts: { method: string; path: string; body?: string; headers?: Record<string, string> }): {
   ctx: RouteContext; statusCode: () => number; responseBody: () => unknown
@@ -115,7 +116,7 @@ describe('agents-process routes -- extended coverage', () => {
     it('returns 200 for main agent with valid body', async () => {
       const { ctx, statusCode, responseBody } = makeCtx({
         method: 'PUT',
-        path: '/api/agents/marveen/auto-restart',
+        path: `/api/agents/${MAIN_AGENT_ID}/auto-restart`,
         body: JSON.stringify({ enabled: true, mode: 'continue' }),
       })
       expect(await tryHandleAgentsProcess(ctx)).toBe(true)
@@ -137,7 +138,7 @@ describe('agents-process routes -- extended coverage', () => {
     it('returns 400 for invalid JSON body', async () => {
       const { ctx, statusCode } = makeCtx({
         method: 'PUT',
-        path: '/api/agents/marveen/auto-restart',
+        path: `/api/agents/${MAIN_AGENT_ID}/auto-restart`,
         body: 'not-json',
       })
       expect(await tryHandleAgentsProcess(ctx)).toBe(true)
@@ -159,7 +160,7 @@ describe('agents-process routes -- extended coverage', () => {
     it('PUT returns 200 for main agent with valid body', async () => {
       const { ctx, statusCode, responseBody } = makeCtx({
         method: 'PUT',
-        path: '/api/agents/marveen/context-guard',
+        path: `/api/agents/${MAIN_AGENT_ID}/context-guard`,
         body: JSON.stringify({ enabled: true, actPct: 0.85 }),
       })
       expect(await tryHandleAgentsProcess(ctx)).toBe(true)
@@ -180,7 +181,7 @@ describe('agents-process routes -- extended coverage', () => {
     it('PUT returns 400 for invalid JSON', async () => {
       const { ctx, statusCode } = makeCtx({
         method: 'PUT',
-        path: '/api/agents/marveen/context-guard',
+        path: `/api/agents/${MAIN_AGENT_ID}/context-guard`,
         body: '{bad',
       })
       expect(await tryHandleAgentsProcess(ctx)).toBe(true)
@@ -205,7 +206,7 @@ describe('agents-process routes -- extended coverage', () => {
     it('returns 400 when setting remote on main agent', async () => {
       const { ctx, statusCode } = makeCtx({
         method: 'PUT',
-        path: '/api/agents/marveen/remote',
+        path: `/api/agents/${MAIN_AGENT_ID}/remote`,
         body: JSON.stringify({ host: 'remote.host', workdir: '/work' }),
       })
       expect(await tryHandleAgentsProcess(ctx)).toBe(true)
@@ -299,13 +300,13 @@ describe('agents-process routes -- extended coverage', () => {
     })
 
     it('the claimed messages go through the sender routing gate, and a message the gate drops is not shown', async () => {
-      const kept = { id: 1, from_agent: 'agent-d', to_agent: 'marveen', content: 'keep', origin_note: null }
-      const dropped = { id: 2, from_agent: 'agent-d', to_agent: 'marveen', content: 'drop', origin_note: null }
+      const kept = { id: 1, from_agent: 'agent-d', to_agent: MAIN_AGENT_ID, content: 'keep', origin_note: null }
+      const dropped = { id: 2, from_agent: 'agent-d', to_agent: MAIN_AGENT_ID, content: 'drop', origin_note: null }
       vi.mocked(claimPendingForAgent).mockResolvedValueOnce([kept, dropped] as never)
       gateMocks.judge.mockImplementationOnce((batch: typeof kept[]) => Promise.resolve(batch.filter((m) => m.id === 1)))
       vi.mocked(wrapAgentMessageForDelivery).mockClear()
       vi.mocked(wrapAgentMessageForDelivery).mockReturnValue({ prefix: 'P:', wrapped: 'W' })
-      const { ctx, statusCode, responseBody } = makeCtx({ method: 'POST', path: '/api/agents/marveen/drain-inbox' })
+      const { ctx, statusCode, responseBody } = makeCtx({ method: 'POST', path: `/api/agents/${MAIN_AGENT_ID}/drain-inbox` })
       expect(await tryHandleAgentsProcess(ctx)).toBe(true)
       expect(statusCode()).toBe(200)
       expect(gateMocks.judge).toHaveBeenCalledWith([kept, dropped])
@@ -315,10 +316,10 @@ describe('agents-process routes -- extended coverage', () => {
     })
 
     it('the framing gets the tenant predicate of the gate that judged the claimed rows', async () => {
-      const row = { id: 7, from_agent: 'agent-d', to_agent: 'marveen', content: 'hi', origin_note: null }
+      const row = { id: 7, from_agent: 'agent-d', to_agent: MAIN_AGENT_ID, content: 'hi', origin_note: null }
       vi.mocked(claimPendingForAgent).mockResolvedValueOnce([row] as never)
       vi.mocked(classifyAgentMessage).mockClear()
-      const { ctx } = makeCtx({ method: 'POST', path: '/api/agents/marveen/drain-inbox' })
+      const { ctx } = makeCtx({ method: 'POST', path: `/api/agents/${MAIN_AGENT_ID}/drain-inbox` })
       expect(await tryHandleAgentsProcess(ctx)).toBe(true)
       expect(vi.mocked(classifyAgentMessage)).toHaveBeenCalledTimes(1)
       expect(vi.mocked(classifyAgentMessage).mock.calls[0][2]).toBe(gateMocks.tenantPeer)
@@ -327,7 +328,7 @@ describe('agents-process routes -- extended coverage', () => {
     it('a gate that cannot be opened claims nothing: the rows stay pending, the answer is an empty drain', async () => {
       vi.mocked(claimPendingForAgent).mockClear()
       gateMocks.openDeliveryGate.mockImplementationOnce(() => Promise.resolve({ open: false }))
-      const { ctx, statusCode, responseBody } = makeCtx({ method: 'POST', path: '/api/agents/marveen/drain-inbox' })
+      const { ctx, statusCode, responseBody } = makeCtx({ method: 'POST', path: `/api/agents/${MAIN_AGENT_ID}/drain-inbox` })
       expect(await tryHandleAgentsProcess(ctx)).toBe(true)
       expect(statusCode()).toBe(200)
       expect(responseBody()).toEqual({ count: 0, text: '' })
@@ -337,7 +338,7 @@ describe('agents-process routes -- extended coverage', () => {
     it('returns 200 for main agent with empty inbox', async () => {
       const { ctx, statusCode, responseBody } = makeCtx({
         method: 'POST',
-        path: '/api/agents/marveen/drain-inbox',
+        path: `/api/agents/${MAIN_AGENT_ID}/drain-inbox`,
       })
       expect(await tryHandleAgentsProcess(ctx)).toBe(true)
       expect(statusCode()).toBe(200)
@@ -349,7 +350,7 @@ describe('agents-process routes -- extended coverage', () => {
     it('restarts main channels agent via hardRestart', async () => {
       const { ctx, statusCode, responseBody } = makeCtx({
         method: 'POST',
-        path: '/api/agents/marveen/restart',
+        path: `/api/agents/${MAIN_AGENT_ID}/restart`,
         body: '{}',
       })
       expect(await tryHandleAgentsProcess(ctx)).toBe(true)
@@ -388,22 +389,22 @@ describe('agents-process routes -- extended coverage', () => {
 
     it('main agent: a busy pane answers 409 conflict/busy, nothing restarted', async () => {
       vi.mocked(gateManualRestart).mockResolvedValueOnce({ allow: false, reason: 'busy' })
-      const { ctx, statusCode, responseBody } = makeCtx({ method: 'POST', path: '/api/agents/marveen/restart' })
+      const { ctx, statusCode, responseBody } = makeCtx({ method: 'POST', path: `/api/agents/${MAIN_AGENT_ID}/restart` })
       expect(await tryHandleAgentsProcess(ctx)).toBe(true)
       expect(statusCode()).toBe(409)
       expect(responseBody()).toMatchObject({ error: 'conflict', reason: 'busy' })
-      expect((responseBody() as any).hint).toContain('POST /api/agents/marveen/restart')
+      expect((responseBody() as any).hint).toContain(`POST /api/agents/${MAIN_AGENT_ID}/restart`)
       expect(hardRestartMainAgentChannels).not.toHaveBeenCalled()
     })
 
     it('main agent: {"force": true} skips the gate and is logged', async () => {
       const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
-      const { ctx, statusCode } = makeCtx({ method: 'POST', path: '/api/agents/marveen/restart', body: '{"force":true}' })
+      const { ctx, statusCode } = makeCtx({ method: 'POST', path: `/api/agents/${MAIN_AGENT_ID}/restart`, body: '{"force":true}' })
       expect(await tryHandleAgentsProcess(ctx)).toBe(true)
       expect(statusCode()).toBe(200)
       expect(gateManualRestart).not.toHaveBeenCalled()
       expect(hardRestartMainAgentChannels).toHaveBeenCalledTimes(1)
-      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ agent: 'marveen' }), expect.stringContaining('forced'))
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ agent: MAIN_AGENT_ID }), expect.stringContaining('forced'))
       warn.mockRestore()
     })
 
