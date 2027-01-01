@@ -37,17 +37,7 @@ UNITS="dashboard channels channel-watchdog channel-keepalive-probe telegram-prog
 RECORD_FILES="old-sha.txt settings-local.diff main-agent.json db-grants.txt db-settings.txt schedules.txt"
 
 psql_run() {
-  psql -w -X -A -t -h "$WIN_HOST" -p "$WIN_PORT" -U "$WIN_SUPERUSER" "$@"
-}
-
-# The one MAIN_AGENT_ID line of the live .env: its value is printed to the caller, never to the output. Returns 1 when
-# there is not exactly one such line (the caller stops the run; win_fail is not called in here, it runs in a subshell).
-main_id_in_env() {
-  local count value
-  count="$(grep -c '^MAIN_AGENT_ID=' "$LIVE/.env" || true)"
-  [ "$count" = 1 ] || return 1
-  value="$(grep '^MAIN_AGENT_ID=' "$LIVE/.env" | sed -e 's/^MAIN_AGENT_ID=//' -e "s/^[\"']//" -e "s/[\"']\$//" -e 's/[[:space:]]*$//')"
-  printf '%s' "$value"
+  psql -X -A -t -v ON_ERROR_STOP=1 -h "$WIN_HOST" -p "$WIN_PORT" -U "$WIN_SUPERUSER" "$@"
 }
 
 api_get() {
@@ -68,7 +58,7 @@ record() {
 
   # The main agent: the one MAIN_AGENT_ID line of the .env equals the agentId the running app reports.
   local env_id api_json api_id
-  env_id="$(main_id_in_env)" || win_fail "main-agent-env-lines"
+  env_id="$(win_env_main_id "$LIVE")" || win_fail "main-agent-env-line"
   api_json="$(api_get /api/v1/main-agent)" || win_fail "main-agent-api"
   api_id="$(printf '%s' "$api_json" | agent_id_of)" || win_fail "main-agent-json"
   [ -n "$api_id" ] && [ "$env_id" = "$api_id" ] || win_fail "main-agent-mismatch"
@@ -76,7 +66,7 @@ record() {
 
   # The schema: 15 rows, newest version 15.
   local sv
-  sv="$(psql_run -d marveen -c "SELECT count(*) || '|' || coalesce(max(version), 0) FROM public.schema_version")" || win_fail "schema-connect"
+  sv="$(psql_run -d marveen -c "SELECT count(*) || '|' || max(version) FROM schema_version")" || win_fail "schema-connect"
   [ "$sv" = "15|15" ] || win_fail "schema-version"
   echo "schema_version: 15|15"
 
@@ -99,12 +89,10 @@ record() {
   git -C "$LIVE" diff -- .claude/settings.json > "$dir/settings-local.diff" || true
   printf '%s\n' "$api_json" > "$dir/main-agent.json"
 
-  psql_run -d marveen -c "SELECT r.rolname, m.rolname FROM pg_auth_members am JOIN pg_roles r ON r.oid = am.roleid JOIN pg_roles m ON m.oid = am.member ORDER BY 1, 2" > "$dir/db-grants.txt" \
+  # Roles and their memberships are in globals.sql, not here.
+  psql_run -d marveen -c "select datname, datacl from pg_database where datname like 'marveen%' order by 1" > "$dir/db-grants.txt" \
     || win_fail "db-grants"
-  psql_run -d marveen -c "SELECT datname, datacl FROM pg_database WHERE datname IN ('marveen', 'fleet', 'postgres') ORDER BY 1" >> "$dir/db-grants.txt" \
-    || win_fail "db-grants"
-  # The settings the cutover depends on (the list is confirmed with Rick before the window).
-  psql_run -d marveen -c "SELECT name, setting FROM pg_settings WHERE name IN ('max_connections', 'shared_preload_libraries', 'search_path') ORDER BY 1" > "$dir/db-settings.txt" \
+  psql_run -d marveen -c "select * from pg_db_role_setting order by setdatabase, setrole" > "$dir/db-settings.txt" \
     || win_fail "db-settings"
 
   local sched
@@ -169,13 +157,13 @@ backup() {
   local pgpass="$HOME_DIR/.pgpass-marveen-backup"
   [ -f "$pgpass" ] || win_fail "backup-passfile"
 
-  PGPASSFILE="$pgpass" pg_dump -Fc -h "$WIN_HOST" -p "$WIN_PORT" -U marveen_backup -d marveen -f "$dir/marveen-window.dump.partial" \
+  PGPASSFILE="$pgpass" pg_dump -w -Fc -h "$WIN_HOST" -p "$WIN_PORT" -U marveen_backup -d marveen -f "$dir/marveen-window.dump.partial" \
     || win_fail dump
   pg_restore -l "$dir/marveen-window.dump.partial" >/dev/null || win_fail dump-list
   mv "$dir/marveen-window.dump.partial" "$dir/marveen-window.dump"
   (cd "$dir" && shasum -a 256 marveen-window.dump > marveen-window.dump.sha256)
 
-  PGPASSFILE="$pgpass" pg_dumpall --globals-only --no-role-passwords -h "$WIN_HOST" -p "$WIN_PORT" -U marveen_backup > "$dir/globals.sql.partial" \
+  PGPASSFILE="$pgpass" pg_dumpall -w --globals-only --no-role-passwords -h "$WIN_HOST" -p "$WIN_PORT" -U marveen_backup > "$dir/globals.sql.partial" \
     || win_fail globals
   mv "$dir/globals.sql.partial" "$dir/globals.sql"
 

@@ -2,7 +2,7 @@
 # Stops and starts the fleet's launchd units for the cutover window (plan/fleetward-window-scripts, section 1).
 #
 #   window-units.sh stop  --home DIR --host H --port P --superuser U [--apply]
-#   window-units.sh start --home DIR [--apply]
+#   window-units.sh start --home DIR --live DIR [--apply]
 #
 # Default is a dry run: the steps are printed, nothing is changed. Units are com.<prefix>.<u> in gui/<uid>; the plists
 # live in <home>/Library/LaunchAgents. Exit 0 done, 1 refused or a step failed, 2 usage.
@@ -17,14 +17,15 @@ UNITS_START_WATCHDOGS="channel-watchdog channel-keepalive-probe telegram-progres
 [ $# -ge 1 ] || { echo "usage: window-units.sh stop|start ..." >&2; exit 2; }
 SUB="$1"; shift
 
-WIN_HOME=""; WIN_HOST=""; WIN_PORT=""; WIN_SUPERUSER=""
+WIN_HOME=""; WIN_LIVE=""; WIN_HOST=""; WIN_PORT=""; WIN_SUPERUSER=""
 case "$SUB" in
   stop)  WIN_ALLOWED="home host port superuser" ;;
-  start) WIN_ALLOWED="home" ;;
+  start) WIN_ALLOWED="home live" ;;
   *) echo "usage: window-units.sh stop|start ..." >&2; exit 2 ;;
 esac
 win_parse "$@"
 win_require "$WIN_HOME" home
+if [ "$SUB" = start ]; then win_require "$WIN_LIVE" live; fi
 
 UID_NUM="$(id -u)"
 DOMAIN="gui/$UID_NUM"
@@ -32,6 +33,7 @@ DOMAIN="gui/$UID_NUM"
 unit_loaded() { launchctl print "$DOMAIN/${WIN_LABEL_PREFIX}.$1" >/dev/null 2>&1; }
 unit_plist() { echo "$WIN_HOME/Library/LaunchAgents/${WIN_LABEL_PREFIX}.$1.plist"; }
 tmux_up() { tmux ls >/dev/null 2>&1; }
+tmux_has_session() { tmux has-session -t "=$1" >/dev/null 2>&1; }
 
 stop_units() {
   win_require "$WIN_HOST" host
@@ -80,9 +82,9 @@ verify_stopped() {
   if tmux_up; then win_fail verify-tmux; fi
 
   # Sessions of the database: role and count only. The connection is to the postgres database, so the check works
-  # whichever of the two names the database has now. psql never prompts here: a missing password is a failed step.
+  # whichever of the two names the database has now. No -w: the superuser password may be asked for by psql.
   local rows
-  rows="$(psql -w -X -A -t -h "$WIN_HOST" -p "$WIN_PORT" -U "$WIN_SUPERUSER" -d postgres -c \
+  rows="$(psql -X -A -t -v ON_ERROR_STOP=1 -h "$WIN_HOST" -p "$WIN_PORT" -U "$WIN_SUPERUSER" -d postgres -c \
     "SELECT datname, usename, count(*) FROM pg_stat_activity WHERE datname ~ '^(marveen|fleet)' GROUP BY 1, 2 ORDER BY 1, 2")" \
     || win_fail verify-db-connect
   if [ -n "$rows" ]; then
@@ -92,12 +94,15 @@ verify_stopped() {
 
   # The script never edits the crontab: an active watchdog.sh line is reported, the operator removes it.
   if crontab -l 2>/dev/null | grep -v '^[[:space:]]*#' | grep -q 'watchdog\.sh'; then
+    echo "crontab: an active watchdog.sh line is present; the operator removes it by hand"
     win_fail verify-crontab-watchdog
   fi
 }
 
 start_units() {
-  local u plist
+  local u plist id session
+  id="$(win_env_main_id "$WIN_LIVE")" || win_fail main-agent-env-line
+  session="${id}-channels"
   for u in dashboard channels; do
     plist="$(unit_plist "$u")"
     if [ ! -f "$plist" ]; then win_fail "plist-missing-$u"; fi
@@ -109,10 +114,10 @@ start_units() {
   done
 
   if [ "$WIN_APPLY" = 0 ]; then
-    echo "wait (after --apply): up to 60 s for a tmux session; none means the watchdogs are not started"
+    echo "wait (after --apply): up to 60 s for tmux session $session; none means the watchdogs are not started"
   else
     local i=0
-    until tmux_up; do
+    until tmux_has_session "$session"; do
       i=$((i + 1))
       if [ "$i" -ge 60 ]; then win_fail tmux-wait; fi
       sleep 1

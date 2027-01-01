@@ -85,3 +85,16 @@ win_write_file() {
   chmod "$mode" "$tmp"
   mv "$tmp" "$dst"
 }
+
+# The main agent id: the one MAIN_AGENT_ID= line of <live>/.env, quotes and trailing blanks stripped, and only
+# [A-Za-z0-9_-]. Printed to the caller (a name, not a secret). Exit 1 when the line count or the shape is wrong.
+# Nothing else of the file is read or printed.
+win_env_main_id() {
+  local env_file="$1/.env" count value
+  [ -f "$env_file" ] || return 1
+  count="$(grep -c '^MAIN_AGENT_ID=' "$env_file" || true)"
+  [ "$count" = 1 ] || return 1
+  value="$(grep '^MAIN_AGENT_ID=' "$env_file" | sed -e 's/^MAIN_AGENT_ID=//' -e "s/^[\"']//" -e "s/[\"']\$//" -e 's/[[:space:]]*$//')"
+  printf '%s' "$value" | grep -Eq '^[A-Za-z0-9_-]+$' || return 1
+  printf '%s' "$value"
+}

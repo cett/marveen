@@ -40,6 +40,7 @@ EOF
 mkstub tmux <<'EOF'
 case "$1" in
   ls) [ -f "$ST/tmux" ] ;;
+  has-session) t="${3#=}"; grep -qx "$t" "$ST/tmux" 2>/dev/null ;;
   kill-server) rm -f "$ST/tmux" ;;
 esac
 EOF
@@ -125,7 +126,7 @@ echo tmux > "$ST/tmux"
 run "units stop dry run" 0 -- "$SCRIPTS/window-units.sh" stop --home "$HOME_T" --host h --port 5432 --superuser s
 check "units stop dry run: no mutating call" "0" "$(calls_mutating)"
 check "units stop dry run: tmux kept" "yes" "$(exists "$ST/tmux")"
-echo tmux > "$ST/tmux"
+echo agent-a-channels > "$ST/tmux"
 TMUX_VALUE=/tmp/x run "units stop refuses inside tmux" 1 -- "$SCRIPTS/window-units.sh" stop --home "$HOME_T" --host h --port 5432 --superuser s --apply
 check "units stop refused: no call" "0" "$(calls_mutating)"
 run "units stop apply" 0 -- "$SCRIPTS/window-units.sh" stop --home "$HOME_T" --host h --port 5432 --superuser s --apply
@@ -135,14 +136,26 @@ run "units stop again: already stopped" 0 -- "$SCRIPTS/window-units.sh" stop --h
 echo "marveen_app	x	1" > "$ST/sessions"
 run "units stop: a session left is refused" 1 -- "$SCRIPTS/window-units.sh" stop --home "$HOME_T" --host h --port 5432 --superuser s --apply
 : > "$ST/sessions"
-run "units start: no tmux, watchdogs not started" 1 -- "$SCRIPTS/window-units.sh" start --home "$HOME_T" --apply
+run "units start: no session, watchdogs not started" 1 -- "$SCRIPTS/window-units.sh" start --home "$HOME_T" --live "$LIVE" --apply
 check "units start: no watchdog loaded" "0" "$(grep -c 'watchdog\|keepalive' "$ST/loaded" || true)"
-echo tmux > "$ST/tmux"
-run "units start apply" 0 -- "$SCRIPTS/window-units.sh" start --home "$HOME_T" --apply
+echo agent-a-channels > "$ST/tmux"
+run "units start apply" 0 -- "$SCRIPTS/window-units.sh" start --home "$HOME_T" --live "$LIVE" --apply
 check "units start apply: five loaded" "5" "$(wc -l < "$ST/loaded" | tr -d ' ')"
 mv "$HOME_T/Library/LaunchAgents/com.fixture.dashboard.plist" "$ROOT/dashboard.plist"
-run "units start: dashboard plist missing is refused" 1 -- "$SCRIPTS/window-units.sh" start --home "$HOME_T" --apply
+run "units start: dashboard plist missing is refused" 1 -- "$SCRIPTS/window-units.sh" start --home "$HOME_T" --live "$LIVE" --apply
 mv "$ROOT/dashboard.plist" "$HOME_T/Library/LaunchAgents/com.fixture.dashboard.plist"
+# The session name comes from the one MAIN_AGENT_ID line of the live .env: a missing, doubled or malformed line is refused.
+mkdir -p "$ROOT/live-none" "$ROOT/live-two" "$ROOT/live-shape"
+printf 'OTHER_KEY=/x\n' > "$ROOT/live-none/.env"
+printf 'MAIN_AGENT_ID=agent-a\nMAIN_AGENT_ID=agent-b\n' > "$ROOT/live-two/.env"
+printf 'MAIN_AGENT_ID=agent a\n' > "$ROOT/live-shape/.env"
+run "units start: no MAIN_AGENT_ID line is refused" 1 -- "$SCRIPTS/window-units.sh" start --home "$HOME_T" --live "$ROOT/live-none" --apply
+run "units start: two MAIN_AGENT_ID lines are refused" 1 -- "$SCRIPTS/window-units.sh" start --home "$HOME_T" --live "$ROOT/live-two" --apply
+run "units start: malformed MAIN_AGENT_ID is refused" 1 -- "$SCRIPTS/window-units.sh" start --home "$HOME_T" --live "$ROOT/live-shape" --apply
+echo other-channels > "$ST/tmux"
+run "units start: wrong session name is refused" 1 -- "$SCRIPTS/window-units.sh" start --home "$HOME_T" --live "$LIVE" --apply
+echo agent-a-channels > "$ST/tmux"
+run "units start: dry run with the right session" 0 -- "$SCRIPTS/window-units.sh" start --home "$HOME_T" --live "$LIVE"
 rm -f "$ST/tmux"
 
 echo "window-backup"

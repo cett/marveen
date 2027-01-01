@@ -7,7 +7,7 @@ Rules for every command here:
 
 - No password goes on a command line or into `PGPASSWORD`. `psql` asks for it, or reads the passfile. The two Node
   commands of step 7 cannot ask: they read the passfile.
-- Passfiles and `.env` are changed by hand in an editor, or by the owner's window scripts: `window-files.sh` (passfiles, env, plists, restore) and `window-backup.sh` (record and backup, which read the one `MAIN_AGENT_ID` line and copy the env files, passfiles and plists into the backup folder). These are the only scripts that open them. The owner runs them; they print no value, and every file is mode `0600`.
+- Passfiles and `.env` are changed by hand in an editor, or by the owner's window scripts: `window-files.sh` (passfiles, env, plists, restore), `window-backup.sh` (record and backup, which copy the env files, passfiles and plists into the backup folder) and `window-units.sh start` (which reads the one `MAIN_AGENT_ID` line to find the session). These are the only scripts that open them. The owner runs them; they print no value, and every file is mode `0600`.
 - Rehearsals never run against the live cluster: roles are cluster wide, a rename there renames the live roles.
 
 `<target>` below stands for `--host <host> --port <port> --superuser <superuser>`, and `<psql target>` for

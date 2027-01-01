@@ -85,7 +85,7 @@
     "scripts/cutover/rehearsal-dump.sh": 18,
     "scripts/cutover/rehearsal.sh": 98,
     "scripts/cutover/revert.sql": 5,
-    "scripts/cutover/window-backup.sh": 22,
+    "scripts/cutover/window-backup.sh": 21,
     "scripts/cutover/window-files.sh": 17,
     "scripts/cutover/window-units.sh": 1,
     "scripts/fleet-safe-start.sh": 1,
