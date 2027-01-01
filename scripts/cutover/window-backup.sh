@@ -6,12 +6,15 @@
 #
 # record: before the window. Checks the live tree, then writes the files of a new run folder <backup>/run-<stamp>/
 # and names it in <backup>/current-run.
-# backup: after stop. Dumps and copies into the current run folder, the marker DONE last.
+# backup: after stop. Dumps and copies into the current run folder; the marker DONE is written last.
+# cutover.sh and sequences.sql are read from this script's own folder: the live tree may not have them yet.
 # Default is a dry run. Exit 0 done or already done, 1 refused or a step failed, 2 usage.
-# No password is read or printed: the dump uses the backup role's passfile through PGPASSFILE.
+# No password is read or printed: the backup role's dump uses its passfile through PGPASSFILE (with -w); the superuser
+# calls have no -w, so psql may ask for the password.
 
 WIN_NAME="window-backup.sh"
 . "$(dirname "$0")/window-lib.sh"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
 [ $# -ge 1 ] || { echo "usage: window-backup.sh record|backup ..." >&2; exit 2; }
 SUB="$1"; shift
@@ -35,6 +38,7 @@ HOME_DIR="$WIN_HOME"
 BACKUP="$WIN_BACKUP"
 UNITS="dashboard channels channel-watchdog channel-keepalive-probe telegram-progress-watchdog"
 RECORD_FILES="old-sha.txt settings-local.diff main-agent.json db-grants.txt db-settings.txt schedules.txt"
+RUN_DIR=""
 
 psql_run() {
   psql -X -A -t -v ON_ERROR_STOP=1 -h "$WIN_HOST" -p "$WIN_PORT" -U "$WIN_SUPERUSER" "$@"
@@ -48,7 +52,41 @@ agent_id_of() {
   python3 -c 'import json,sys; print(json.load(sys.stdin)["agentId"])'
 }
 
+# The run folder named in current-run. Sets RUN_DIR; a missing or malformed name is a failed step.
+select_run() {
+  [ -f "$BACKUP/current-run" ] || win_fail no-record
+  local name
+  name="$(cat "$BACKUP/current-run")"
+  printf '%s' "$name" | grep -Eq '^run-[0-9]{8}-[0-9]{6}$' || win_fail bad-current-run
+  RUN_DIR="$BACKUP/$name"
+  [ -d "$RUN_DIR" ] || win_fail no-run-folder
+}
+
+# A fresh copy of a live folder at DST inside the run folder DIR. The run's own partial copy is replaced, never nested
+# into; the live folder is the source of truth, so a redo copies it again.
+copy_dir() {
+  local src="$1" dst="$2" dir="$3"
+  case "$dst" in "$dir"/*) ;; *) win_fail copy-outside-run ;; esac
+  rm -rf "$dst" "$dst.partial"
+  cp -Rp "$src" "$dst.partial" || win_fail "copy-$(basename "$dst")"
+  mv "$dst.partial" "$dst"
+}
+
+# A copy of a file that is kept as it was first saved: an existing saved copy must match the source, else refused.
+copy_saved() {
+  local src="$1" dst="$2" dir="$3"
+  case "$dst" in "$dir"/*) ;; *) win_fail copy-outside-run ;; esac
+  if [ -f "$dst" ]; then
+    cmp -s "$src" "$dst" || win_fail "saved-differs-$(basename "$dst")"
+    return 0
+  fi
+  cp -p "$src" "$dst.partial" || win_fail "copy-$(basename "$dst")"
+  mv "$dst.partial" "$dst"
+}
+
 record() {
+  win_need_tools git python3 psql
+
   # Checks first. The branch and the tracked changes of the live checkout.
   local branch dirty
   branch="$(git -C "$LIVE" branch --show-current)"
@@ -70,19 +108,20 @@ record() {
   [ "$sv" = "15|15" ] || win_fail "schema-version"
   echo "schema_version: 15|15"
 
-  local stamp run
+  local stamp run dir
   stamp="$(date +%Y%m%d-%H%M%S)"
   run="run-$stamp"
-  win_plan "new run folder $BACKUP/$run with: $RECORD_FILES; current-run names it"
+  dir="$BACKUP/$run"
+  win_plan "new run folder $dir with: $RECORD_FILES; current-run names it"
   if [ "$WIN_APPLY" = 0 ]; then
     win_dry_run_notice
     win_ok "window-backup record"
     return 0
   fi
 
-  mkdir -p "$BACKUP/$run"
-  chmod 700 "$BACKUP/$run"
-  local dir="$BACKUP/$run"
+  [ ! -e "$dir" ] || win_fail run-exists
+  mkdir -p "$dir"
+  chmod 700 "$dir"
 
   git -C "$LIVE" rev-parse HEAD > "$dir/old-sha.txt"
   # The diff goes to the file only, never to the output (its content is the settings file).
@@ -115,20 +154,19 @@ for name in sorted(rows):
 }
 
 backup() {
-  [ -f "$BACKUP/current-run" ] || win_fail "no-record"
-  local run dir f
-  run="$(cat "$BACKUP/current-run")"
-  dir="$BACKUP/$run"
+  win_need_tools psql pg_dump pg_restore pg_dumpall tmux shasum python3
+  select_run
+  local dir="$RUN_DIR" f
   for f in $RECORD_FILES; do
     [ -f "$dir/$f" ] || win_fail "no-record-file"
   done
 
   # The database is still the old one, with no blocker, and the .env is still the old one.
   local status=0 out
-  out="$(bash "$LIVE/scripts/cutover/cutover.sh" preflight --host "$WIN_HOST" --port "$WIN_PORT" --database marveen --superuser "$WIN_SUPERUSER")" || status=$?
+  out="$(bash "$HERE/cutover.sh" preflight --host "$WIN_HOST" --port "$WIN_PORT" --database marveen --superuser "$WIN_SUPERUSER")" || status=$?
   [ "$status" = 0 ] || win_fail "preflight"
   printf '%s\n' "$out" | grep -q '^state: OLD$' || win_fail "preflight-state"
-  printf '%s\n' "$out" | grep -q '^BLOCKER: ' && win_fail "preflight-blocker" || true
+  if printf '%s\n' "$out" | grep -q '^BLOCKER: '; then win_fail "preflight-blocker"; fi
   echo "preflight: state OLD, no blocker"
 
   grep -qE '^(export )?MARVEEN_' "$LIVE/.env" || win_fail "env-already-new"
@@ -146,8 +184,8 @@ backup() {
   fi
 
   win_plan "pg_dump -Fc of the old database into $dir/marveen-window.dump (via .partial, listed with pg_restore -l, hashed)"
-  win_plan "pg_dumpall --globals-only --no-role-passwords into $dir/globals.sql"
-  win_plan "cp -Rp store agents dist; env.old; settings.json; plists/; passfiles/; sequences-before.txt; DONE last"
+  win_plan "pg_dumpall --globals-only --no-role-passwords (superuser) into $dir/globals.sql"
+  win_plan "copy store agents dist; env.old; settings.json; plists/; passfiles/; sequences-before.txt; DONE last"
   if [ "$WIN_APPLY" = 0 ]; then
     win_dry_run_notice
     win_ok "window-backup backup"
@@ -163,31 +201,31 @@ backup() {
   mv "$dir/marveen-window.dump.partial" "$dir/marveen-window.dump"
   (cd "$dir" && shasum -a 256 marveen-window.dump > marveen-window.dump.sha256)
 
-  PGPASSFILE="$pgpass" pg_dumpall -w --globals-only --no-role-passwords -h "$WIN_HOST" -p "$WIN_PORT" -U marveen_backup > "$dir/globals.sql.partial" \
+  pg_dumpall --globals-only --no-role-passwords -h "$WIN_HOST" -p "$WIN_PORT" -U "$WIN_SUPERUSER" > "$dir/globals.sql.partial" \
     || win_fail globals
   mv "$dir/globals.sql.partial" "$dir/globals.sql"
 
   local d
   for d in store agents dist; do
     [ -e "$LIVE/$d" ] || win_fail "copy-$d-missing"
-    cp -Rp "$LIVE/$d" "$dir/$d" || win_fail "copy-$d"
+    copy_dir "$LIVE/$d" "$dir/$d" "$dir"
   done
-  cp -p "$LIVE/.env" "$dir/env.old" || win_fail env-copy
-  cp -p "$LIVE/.claude/settings.json" "$dir/settings.json" || win_fail settings-copy
+  copy_saved "$LIVE/.env" "$dir/env.old" "$dir"
+  copy_saved "$LIVE/.claude/settings.json" "$dir/settings.json" "$dir"
 
   mkdir -p "$dir/plists" "$dir/passfiles"
   local u
   for u in $UNITS; do
-    cp -p "$HOME_DIR/Library/LaunchAgents/${WIN_LABEL_PREFIX}.$u.plist" "$dir/plists/" || win_fail "plist-$u"
+    copy_saved "$HOME_DIR/Library/LaunchAgents/${WIN_LABEL_PREFIX}.$u.plist" "$dir/plists/${WIN_LABEL_PREFIX}.$u.plist" "$dir"
   done
-  cp -p "$pgpass" "$dir/passfiles/" || win_fail passfile-copy
+  copy_saved "$pgpass" "$dir/passfiles/$(basename "$pgpass")" "$dir"
   if [ -f "$HOME_DIR/.pgpass-marveen-drill" ]; then
-    cp -p "$HOME_DIR/.pgpass-marveen-drill" "$dir/passfiles/"
+    copy_saved "$HOME_DIR/.pgpass-marveen-drill" "$dir/passfiles/$(basename "$HOME_DIR/.pgpass-marveen-drill")" "$dir"
   else
     win_note "no drill passfile: not copied"
   fi
 
-  psql_run -d marveen -f "$LIVE/scripts/cutover/sequences.sql" > "$dir/sequences-before.txt" || win_fail sequences
+  psql_run -d marveen -f "$HERE/sequences.sql" > "$dir/sequences-before.txt" || win_fail sequences
   [ -s "$dir/sequences-before.txt" ] || win_fail sequences-empty
 
   printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$dir/DONE"

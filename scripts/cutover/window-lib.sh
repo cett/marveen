@@ -55,6 +55,15 @@ win_fail() {
   exit 1
 }
 
+# win_need_tools NAME...: every external tool the subcommand calls must be on PATH. A missing one is a failed step,
+# never a silent "nothing running" (a missing tmux would otherwise look like an empty server list).
+win_need_tools() {
+  local t
+  for t in "$@"; do
+    command -v "$t" >/dev/null 2>&1 || win_fail "tool-$t"
+  done
+}
+
 win_note() { echo "NOTE $*"; }
 
 win_plan() {
