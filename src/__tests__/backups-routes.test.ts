@@ -93,19 +93,74 @@ describe('GET /api/backups', () => {
 
   it('lists archives newest-first, with checksum when present', async () => {
     fsState.existing.add('/repo/backups')
-    fsState.dirFiles = ['claudeclaw-20260101-000000.tar.gz', 'claudeclaw-20260102-000000.tar.gz', 'ignore-me.txt']
-    fsState.existing.add('/repo/backups/claudeclaw-20260102-000000.sha256')
-    fsState.fileContents.set('/repo/backups/claudeclaw-20260102-000000.sha256', 'abc123  claudeclaw-20260102-000000.tar.gz\n')
+    fsState.dirFiles = ['fleet-archive-20260101-000000.tar.gz', 'fleet-archive-20260102-000000.tar.gz', 'ignore-me.txt']
+    fsState.existing.add('/repo/backups/fleet-archive-20260102-000000.sha256')
+    fsState.fileContents.set('/repo/backups/fleet-archive-20260102-000000.sha256', 'abc123  fleet-archive-20260102-000000.tar.gz\n')
     const { ctx, status, body } = makeCtx('GET', '/api/backups')
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
     const out = body()
     expect(out.backups).toHaveLength(2)
-    expect(out.backups[0].name).toBe('claudeclaw-20260102-000000.tar.gz')
+    expect(out.backups[0].name).toBe('fleet-archive-20260102-000000.tar.gz')
     expect(out.backups[0].has_checksum).toBe(true)
     expect(out.backups[0].checksum).toBe('abc123')
     expect(out.backups[1].has_checksum).toBe(false)
     expect(out.last_backup).toBe(out.backups[0].created_at)
+  })
+})
+
+describe('legacy claudeclaw- archives', () => {
+  it('lists old and new archive names in one newest-first order, by stamp', async () => {
+    fsState.existing.add('/repo/backups')
+    fsState.dirFiles = ['claudeclaw-20260101-000000.tar.gz', 'fleet-archive-20260102-000000.tar.gz', 'claudeclaw-20260103-000000.tar.gz']
+    const { ctx, status, body } = makeCtx('GET', '/api/backups')
+    await tryHandleBackups(ctx)
+    expect(status()).toBe(200)
+    expect(body().backups.map((b: any) => b.name)).toEqual([
+      'claudeclaw-20260103-000000.tar.gz',
+      'fleet-archive-20260102-000000.tar.gz',
+      'claudeclaw-20260101-000000.tar.gz',
+    ])
+  })
+
+  it('pairs an old archive with its fleet-<stamp>.dump too', async () => {
+    fsState.existing.add('/repo/backups')
+    fsState.dirFiles = ['claudeclaw-20260103-000000.tar.gz']
+    fsState.existing.add('/repo/backups/fleet-20260103-000000.dump')
+    const { ctx, status, body } = makeCtx('GET', '/api/backups')
+    await tryHandleBackups(ctx)
+    expect(status()).toBe(200)
+    expect(body().backups[0].dump).toEqual({ name: 'fleet-20260103-000000.dump', size: 1234 })
+  })
+
+  it('deletes an old archive with its sidecars, same as a new one', async () => {
+    fsState.existing.add('/repo/backups/claudeclaw-20260101-000000.tar.gz')
+    fsState.existing.add('/repo/backups/claudeclaw-20260101-000000.sha256')
+    const { ctx, status } = makeCtx('DELETE', '/api/backups/claudeclaw-20260101-000000.tar.gz')
+    await tryHandleBackups(ctx)
+    expect(status()).toBe(200)
+    expect(fsState.unlinked).toEqual([
+      '/repo/backups/claudeclaw-20260101-000000.tar.gz',
+      '/repo/backups/claudeclaw-20260101-000000.sha256',
+    ])
+  })
+
+  it('verifies an old archive by its name', async () => {
+    fsState.existing.add('/repo/backups/claudeclaw-20260101-000000.tar.gz')
+    fsState.existing.add('/repo/scripts/verify-restore.sh')
+    execFileImpl = (_file, _args, _opts, cb) => cb(null, { stdout: 'restore ok', stderr: '' })
+    const { ctx, status, body } = makeCtx('POST', '/api/backups/claudeclaw-20260101-000000.tar.gz/verify')
+    await tryHandleBackups(ctx)
+    expect(status()).toBe(200)
+    expect(body()).toEqual({ ok: true, output: 'restore ok' })
+  })
+
+  it('rejects names that only look like an archive', async () => {
+    for (const bad of ['claudeclaw-20260101-000000.tar.gz.bak', 'fleet-archive-2026.tar.gz', 'fleet-20260101-000000.tar.gz', 'claudeclaw-20260101-000000.sha256']) {
+      const { ctx, status } = makeCtx('DELETE', `/api/backups/${bad}`)
+      await tryHandleBackups(ctx)
+      expect(status(), bad).toBe(400)
+    }
   })
 })
 
@@ -138,58 +193,58 @@ describe('DELETE /api/backups/:name', () => {
   })
 
   it('404s when the archive does not exist', async () => {
-    const { ctx, status, body } = makeCtx('DELETE', '/api/backups/claudeclaw-20260101-000000.tar.gz')
+    const { ctx, status, body } = makeCtx('DELETE', '/api/backups/fleet-archive-20260101-000000.tar.gz')
     await tryHandleBackups(ctx)
     expect(status()).toBe(404)
     expect(body().error).toBe('not_found')
   })
 
   it('deletes the archive and its checksum sidecar when both exist', async () => {
-    fsState.existing.add('/repo/backups/claudeclaw-20260101-000000.tar.gz')
-    fsState.existing.add('/repo/backups/claudeclaw-20260101-000000.sha256')
-    const { ctx, status, body } = makeCtx('DELETE', '/api/backups/claudeclaw-20260101-000000.tar.gz')
+    fsState.existing.add('/repo/backups/fleet-archive-20260101-000000.tar.gz')
+    fsState.existing.add('/repo/backups/fleet-archive-20260101-000000.sha256')
+    const { ctx, status, body } = makeCtx('DELETE', '/api/backups/fleet-archive-20260101-000000.tar.gz')
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
     expect(body()).toEqual({ ok: true })
     expect(fsState.unlinked).toEqual([
-      '/repo/backups/claudeclaw-20260101-000000.tar.gz',
-      '/repo/backups/claudeclaw-20260101-000000.sha256',
+      '/repo/backups/fleet-archive-20260101-000000.tar.gz',
+      '/repo/backups/fleet-archive-20260101-000000.sha256',
     ])
   })
 
   it('also deletes the vault-key sidecar so no orphan master key outlives its archive', async () => {
-    fsState.existing.add('/repo/backups/claudeclaw-20260101-000000.tar.gz')
-    fsState.existing.add('/repo/backups/claudeclaw-20260101-000000.vault-key')
-    const { ctx, status } = makeCtx('DELETE', '/api/backups/claudeclaw-20260101-000000.tar.gz')
+    fsState.existing.add('/repo/backups/fleet-archive-20260101-000000.tar.gz')
+    fsState.existing.add('/repo/backups/fleet-archive-20260101-000000.vault-key')
+    const { ctx, status } = makeCtx('DELETE', '/api/backups/fleet-archive-20260101-000000.tar.gz')
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
     expect(fsState.unlinked).toEqual([
-      '/repo/backups/claudeclaw-20260101-000000.tar.gz',
-      '/repo/backups/claudeclaw-20260101-000000.vault-key',
+      '/repo/backups/fleet-archive-20260101-000000.tar.gz',
+      '/repo/backups/fleet-archive-20260101-000000.vault-key',
     ])
   })
 
   it('deletes the archive without erroring when there is no checksum sidecar', async () => {
-    fsState.existing.add('/repo/backups/claudeclaw-20260101-000000.tar.gz')
-    const { ctx, status } = makeCtx('DELETE', '/api/backups/claudeclaw-20260101-000000.tar.gz')
+    fsState.existing.add('/repo/backups/fleet-archive-20260101-000000.tar.gz')
+    const { ctx, status } = makeCtx('DELETE', '/api/backups/fleet-archive-20260101-000000.tar.gz')
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
-    expect(fsState.unlinked).toEqual(['/repo/backups/claudeclaw-20260101-000000.tar.gz'])
+    expect(fsState.unlinked).toEqual(['/repo/backups/fleet-archive-20260101-000000.tar.gz'])
   })
 
   it('also deletes the database dump and its sidecar from the same run', async () => {
     const stamp = '20260101-000000'
-    fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
-    fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.sha256`)
+    fsState.existing.add(`/repo/backups/fleet-archive-${stamp}.tar.gz`)
+    fsState.existing.add(`/repo/backups/fleet-archive-${stamp}.sha256`)
     fsState.existing.add(`/repo/backups/fleet-${stamp}.dump`)
     fsState.existing.add(`/repo/backups/fleet-${stamp}.dump.sha256`)
-    const { ctx, status, body } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
+    const { ctx, status, body } = makeCtx('DELETE', `/api/backups/fleet-archive-${stamp}.tar.gz`)
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
     expect(body()).toEqual({ ok: true })
     expect(fsState.unlinked.sort()).toEqual([
-      `/repo/backups/claudeclaw-${stamp}.sha256`,
-      `/repo/backups/claudeclaw-${stamp}.tar.gz`,
+      `/repo/backups/fleet-archive-${stamp}.sha256`,
+      `/repo/backups/fleet-archive-${stamp}.tar.gz`,
       `/repo/backups/fleet-${stamp}.dump`,
       `/repo/backups/fleet-${stamp}.dump.sha256`,
     ].sort())
@@ -197,45 +252,45 @@ describe('DELETE /api/backups/:name', () => {
 
   it('leaves a pre-rename marveen-<stamp>.dump of the same run alone', async () => {
     const stamp = '20260101-000000'
-    fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
+    fsState.existing.add(`/repo/backups/fleet-archive-${stamp}.tar.gz`)
     fsState.existing.add(`/repo/backups/marveen-${stamp}.dump`)
     fsState.existing.add(`/repo/backups/marveen-${stamp}.dump.sha256`)
-    const { ctx, status } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
+    const { ctx, status } = makeCtx('DELETE', `/api/backups/fleet-archive-${stamp}.tar.gz`)
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
-    expect(fsState.unlinked).toEqual([`/repo/backups/claudeclaw-${stamp}.tar.gz`])
+    expect(fsState.unlinked).toEqual([`/repo/backups/fleet-archive-${stamp}.tar.gz`])
   })
 
   it('deletes an archive that has no dump without touching anything else', async () => {
     const stamp = '20260101-000000'
-    fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
+    fsState.existing.add(`/repo/backups/fleet-archive-${stamp}.tar.gz`)
     fsState.existing.add(`/repo/backups/fleet-20260102-000000.dump`)
     fsState.existing.add(`/repo/backups/fleet-20260102-000000.dump.sha256`)
-    const { ctx, status } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
+    const { ctx, status } = makeCtx('DELETE', `/api/backups/fleet-archive-${stamp}.tar.gz`)
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
-    expect(fsState.unlinked).toEqual([`/repo/backups/claudeclaw-${stamp}.tar.gz`])
+    expect(fsState.unlinked).toEqual([`/repo/backups/fleet-archive-${stamp}.tar.gz`])
   })
 
   it('leaves a foreign file that only looks like a dump untouched', async () => {
     const stamp = '20260101-000000'
-    fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
+    fsState.existing.add(`/repo/backups/fleet-archive-${stamp}.tar.gz`)
     fsState.existing.add(`/repo/backups/fleet-${stamp}.dump.bak`)
     fsState.existing.add(`/repo/backups/fleet-${stamp}.sha256`)
     fsState.existing.add(`/repo/backups/fleet-before-migration.dump`)
-    const { ctx, status } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
+    const { ctx, status } = makeCtx('DELETE', `/api/backups/fleet-archive-${stamp}.tar.gz`)
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
-    expect(fsState.unlinked).toEqual([`/repo/backups/claudeclaw-${stamp}.tar.gz`])
+    expect(fsState.unlinked).toEqual([`/repo/backups/fleet-archive-${stamp}.tar.gz`])
   })
 
   it('reports what is left when a removal fails part-way', async () => {
     const stamp = '20260101-000000'
-    fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
+    fsState.existing.add(`/repo/backups/fleet-archive-${stamp}.tar.gz`)
     fsState.existing.add(`/repo/backups/fleet-${stamp}.dump`)
     fsState.existing.add(`/repo/backups/fleet-${stamp}.dump.sha256`)
     fsState.failUnlink.add(`/repo/backups/fleet-${stamp}.dump`)
-    const { ctx, status, body } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
+    const { ctx, status, body } = makeCtx('DELETE', `/api/backups/fleet-archive-${stamp}.tar.gz`)
     await tryHandleBackups(ctx)
     expect(status()).toBe(500)
     expect(body().error).toBe('internal_error')
@@ -254,19 +309,19 @@ describe('DELETE /api/backups/:name', () => {
 describe('GET /api/backups -- dump per archive', () => {
   it('shows the dump name and size beside the archive, or null when there is none', async () => {
     fsState.existing.add('/repo/backups')
-    fsState.dirFiles = ['claudeclaw-20260101-000000.tar.gz', 'claudeclaw-20260102-000000.tar.gz']
+    fsState.dirFiles = ['fleet-archive-20260101-000000.tar.gz', 'fleet-archive-20260102-000000.tar.gz']
     fsState.existing.add('/repo/backups/fleet-20260102-000000.dump')
     const { ctx, status, body } = makeCtx('GET', '/api/backups')
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
     const byName = Object.fromEntries(body().backups.map((b: any) => [b.name, b.dump]))
-    expect(byName['claudeclaw-20260102-000000.tar.gz']).toEqual({ name: 'fleet-20260102-000000.dump', size: 1234 })
-    expect(byName['claudeclaw-20260101-000000.tar.gz']).toBeNull()
+    expect(byName['fleet-archive-20260102-000000.tar.gz']).toEqual({ name: 'fleet-20260102-000000.dump', size: 1234 })
+    expect(byName['fleet-archive-20260101-000000.tar.gz']).toBeNull()
   })
 
   it('does not show a pre-rename marveen-<stamp>.dump as the archive dump', async () => {
     fsState.existing.add('/repo/backups')
-    fsState.dirFiles = ['claudeclaw-20260102-000000.tar.gz']
+    fsState.dirFiles = ['fleet-archive-20260102-000000.tar.gz']
     fsState.existing.add('/repo/backups/marveen-20260102-000000.dump')
     const { ctx, status, body } = makeCtx('GET', '/api/backups')
     await tryHandleBackups(ctx)
@@ -284,38 +339,38 @@ describe('POST /api/backups/:name/verify', () => {
   })
 
   it('404s when the archive does not exist', async () => {
-    const { ctx, status, body } = makeCtx('POST', '/api/backups/claudeclaw-20260101-000000.tar.gz/verify')
+    const { ctx, status, body } = makeCtx('POST', '/api/backups/fleet-archive-20260101-000000.tar.gz/verify')
     await tryHandleBackups(ctx)
     expect(status()).toBe(404)
     expect(body().error).toBe('not_found')
   })
 
   it('500s when the verify script is missing', async () => {
-    fsState.existing.add('/repo/backups/claudeclaw-20260101-000000.tar.gz')
-    const { ctx, status, body } = makeCtx('POST', '/api/backups/claudeclaw-20260101-000000.tar.gz/verify')
+    fsState.existing.add('/repo/backups/fleet-archive-20260101-000000.tar.gz')
+    const { ctx, status, body } = makeCtx('POST', '/api/backups/fleet-archive-20260101-000000.tar.gz/verify')
     await tryHandleBackups(ctx)
     expect(status()).toBe(500)
     expect(body().error).toBe('internal_error')
   })
 
   it('runs verify-restore.sh and reports success output', async () => {
-    fsState.existing.add('/repo/backups/claudeclaw-20260101-000000.tar.gz')
+    fsState.existing.add('/repo/backups/fleet-archive-20260101-000000.tar.gz')
     fsState.existing.add('/repo/scripts/verify-restore.sh')
     execFileImpl = (_file, _args, _opts, cb) => cb(null, { stdout: 'restore ok\n', stderr: '' })
-    const { ctx, status, body } = makeCtx('POST', '/api/backups/claudeclaw-20260101-000000.tar.gz/verify')
+    const { ctx, status, body } = makeCtx('POST', '/api/backups/fleet-archive-20260101-000000.tar.gz/verify')
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
     expect(body()).toEqual({ ok: true, output: 'restore ok' })
   })
 
   it('reports ok:false with combined output when the verify script exits non-zero', async () => {
-    fsState.existing.add('/repo/backups/claudeclaw-20260101-000000.tar.gz')
+    fsState.existing.add('/repo/backups/fleet-archive-20260101-000000.tar.gz')
     fsState.existing.add('/repo/scripts/verify-restore.sh')
     execFileImpl = (_file, _args, _opts, cb) => {
       const err = Object.assign(new Error('exit 1'), { stdout: 'partial\n', stderr: 'checksum mismatch\n' })
       cb(err)
     }
-    const { ctx, status, body } = makeCtx('POST', '/api/backups/claudeclaw-20260101-000000.tar.gz/verify')
+    const { ctx, status, body } = makeCtx('POST', '/api/backups/fleet-archive-20260101-000000.tar.gz/verify')
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
     expect(body()).toEqual({ ok: false, output: 'partial\nchecksum mismatch' })

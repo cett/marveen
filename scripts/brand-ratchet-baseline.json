@@ -113,7 +113,6 @@
     "scripts/voice/stt.sh": 1,
     "scripts/voice/tts.sh": 1,
     "scripts/watchdog.sh": 2,
-    "seed-skills/self-rename/SKILL.md": 1,
     "src/__tests__/admin-tenant-selector.test.ts": 1,
     "src/__tests__/agent-conversation-route.test.ts": 1,
     "src/__tests__/agent-conversation.test.ts": 10,

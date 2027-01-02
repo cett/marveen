@@ -126,7 +126,7 @@ NEW="$(ls -1t "$REPO/backups"/fleet-*.dump 2>/dev/null | head -1)"
   || fail "backup.sh success" "exit $RC: $(tail -c 300 <<<"$OUT")"
 [[ ! -e "$REPO/backups/fleet-20260101-000000.dump" && -f "$REPO/backups/fleet-20260102-000000.dump" ]] \
   && pass "dump retention: the oldest dump is pruned, the newest two kept" || fail "dump retention" "$(ls -1 "$REPO/backups" | tr '\n' ' ')"
-ARC="$(ls -1t "$REPO/backups"/claudeclaw-*.tar.gz 2>/dev/null | head -1)"
+ARC="$(ls -1t "$REPO/backups"/fleet-archive-*.tar.gz 2>/dev/null | head -1)"
 tar -tzf "$ARC" 2>/dev/null | grep -q 'fleet-' && fail "archive stays database-free" "a dump is in the archive" || pass "the archive does not contain the dump"
 
 # few archives, many dumps, a lowered count and no applied record: the dumps are held (notice, nothing deleted)

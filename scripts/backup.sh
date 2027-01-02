@@ -40,16 +40,17 @@
 #
 # Vault master key: kept OUT of the archive on purpose. Whoever holds the
 # archive AND the key can decrypt store/vault.json, so the key goes to a
-# separate 0600 file next to it (backups/claudeclaw-YYYYmmdd-HHMMSS.vault-key)
+# separate 0600 file next to it (backups/fleet-archive-YYYYmmdd-HHMMSS.vault-key)
 # that the operator should store somewhere else. It is read the way
 # src/web/vault.ts finds it: macOS Keychain (service com.marveen.vault,
 # account master-key) first, then store/.vault-key, then store/.vault-key.migrated
 # as a last resort. If vault.json exists but no key can be found, the backup
 # still completes and says so loudly (the vault part is then unrestorable).
 #
-# Output: backups/claudeclaw-YYYYmmdd-HHMMSS.tar.gz
-#         backups/claudeclaw-YYYYmmdd-HHMMSS.sha256      (archive checksum)
-#         backups/claudeclaw-YYYYmmdd-HHMMSS.vault-key   (only when a vault exists)
+# Output: backups/fleet-archive-YYYYmmdd-HHMMSS.tar.gz
+#         backups/fleet-archive-YYYYmmdd-HHMMSS.sha256      (archive checksum)
+#         backups/fleet-archive-YYYYmmdd-HHMMSS.vault-key   (only when a vault exists)
+# Archives written by older builds (claudeclaw-YYYYmmdd-HHMMSS.tar.gz) are counted, listed and pruned together with these.
 # Retention: keeps the most recent archives (the BACKUP_KEEP count, see below), prunes the rest. No valid count: nothing is pruned.
 #
 # Restore (preserve modes so the 0600 token files stay private):
@@ -82,7 +83,7 @@ elif [[ -f "${REPO_ROOT}/store/claudeclaw.db" ]]; then
 fi
 BACKUP_DIR="${REPO_ROOT}/backups"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-ARCHIVE="${BACKUP_DIR}/claudeclaw-${STAMP}.tar.gz"
+ARCHIVE="${BACKUP_DIR}/fleet-archive-${STAMP}.tar.gz"
 # Retention count. A BACKUP_KEEP set in the shell environment wins. Otherwise the count comes from the stored value, then the
 # .env value, then 30: scripts/backup-keep.ts decides it (run through the config runner). When no valid count comes out
 # (no database, the one-time settings purge has not run yet, a bad value), the archive is still written and NOT pruned:
@@ -123,10 +124,10 @@ cd "${REPO_ROOT}"
 # --- Build the two path lists (each relative to its own base). -------------
 # tar refuses missing entries, which would fail the whole backup on a fresh
 # machine (no agents yet) -- so we only list paths that actually exist.
-REPOLIST="$(mktemp -t claudeclaw-repo.XXXXXX)"
-HOMELIST="$(mktemp -t claudeclaw-home.XXXXXX)"
-MANIFEST="$(mktemp -t claudeclaw-manifest.XXXXXX)"
-STAGE="$(mktemp -d -t claudeclaw-stage.XXXXXX)"
+REPOLIST="$(mktemp -t fleet-repo.XXXXXX)"
+HOMELIST="$(mktemp -t fleet-home.XXXXXX)"
+MANIFEST="$(mktemp -t fleet-manifest.XXXXXX)"
+STAGE="$(mktemp -d -t fleet-stage.XXXXXX)"
 trap 'rm -f "${REPOLIST}" "${HOMELIST}" "${MANIFEST}"; rm -rf "${STAGE}"' EXIT
 
 # add_if <listfile> <base> <relpath>  -- append relpath when <base>/<relpath> exists.
@@ -282,7 +283,7 @@ database_step() {
 # key: they are never archived. Dropped from both lists here, so no later addition can pull them in.
 exclude_runtime_secrets() {
   local list="$1" tmp
-  tmp="$(mktemp -t claudeclaw-filter.XXXXXX)"
+  tmp="$(mktemp -t fleet-filter.XXXXXX)"
   # Status 1 means no line was left, which is fine; a real grep error must stop the backup, not empty the list.
   grep -v -E '(^|/)runtime-secrets(/|$)' "${list}" > "${tmp}" || [[ $? -eq 1 ]]
   mv "${tmp}" "${list}"
@@ -416,6 +417,11 @@ list_own_dumps() {
     fi
   done | sort -r
 }
+# Every archive in BACKUP_DIR, newest first: the current name and the one older builds wrote. They share one count and one
+# prune; the name alone does not decide the age (ls -t sorts both patterns together by modification time).
+list_archives() {
+  ls -1t "${BACKUP_DIR}"/fleet-archive-*.tar.gz "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null || true
+}
 APPLIED_FILE="${BACKUP_DIR}/.applied-keep"
 PENDING_FILE="${BACKUP_DIR}/.pending-keep"
 PENDING_MIN_AGE_S=21600
@@ -433,7 +439,7 @@ if [[ "${DUMP_STATUS}" == "failed" ]]; then
   echo "backup: NOTICE -- retention skipped in this run: the database dump failed, so no archive or dump is pruned" >&2
 fi
 if [[ -n "${KEEP}" ]] && [[ "${DUMP_STATUS}" != "failed" ]]; then
-  TO_PRUNE="$(ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | wc -l | tr -d ' ' || true)"
+  TO_PRUNE="$(list_archives | tail -n +$((KEEP + 1)) | wc -l | tr -d ' ' || true)"
   # The hold decision counts the dumps as well: a lowered count that would prune dumps is held and announced like archives.
   DUMPS_TO_PRUNE="$(list_own_dumps | tail -n +$((KEEP + 1)) | wc -l | tr -d ' ' || true)"
   TO_PRUNE=$(( ${TO_PRUNE:-0} > ${DUMPS_TO_PRUNE:-0} ? ${TO_PRUNE:-0} : ${DUMPS_TO_PRUNE:-0} ))
@@ -469,7 +475,7 @@ if [[ -n "${KEEP}" ]] && [[ "${DUMP_STATUS}" != "failed" ]]; then
       ( umask 077; echo "${KEEP} ${NOW}" > "${PENDING_FILE}" ) || echo "backup: WARNING -- could not record the pending count in ${PENDING_FILE}" >&2
     fi
   else
-    { ls -1t "${BACKUP_DIR}"/claudeclaw-*.tar.gz 2>/dev/null || true; } | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
+    list_archives | tail -n +$((KEEP + 1)) | while IFS= read -r f; do
       [[ -z "${f}" ]] && continue
       rm -f "${f}" "${f%.tar.gz}.sha256" "${f%.tar.gz}.vault-key"
       echo "backup: pruned $(basename "${f}")"

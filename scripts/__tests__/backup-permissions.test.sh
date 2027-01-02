@@ -47,7 +47,7 @@ echo "(a) a fresh backups directory under a loose umask (022)"
 R="$(mkrepo a)"
 OUT="$(backup_in "$R" 022)"; RC=$?
 [ $RC -eq 0 ] && pass "backup.sh exits 0" || fail "backup.sh exit $RC: $OUT"
-ARC="$(ls -1t "$R"/backups/claudeclaw-*.tar.gz | head -1)"
+ARC="$(ls -1t "$R"/backups/fleet-archive-*.tar.gz | head -1)"
 check_mode "the backups directory" "$R/backups" 700
 check_mode "the archive" "$ARC" 600
 check_mode "the checksum sidecar" "${ARC%.tar.gz}.sha256" 600
@@ -59,14 +59,14 @@ mkdir -p "$R/backups"; chmod 755 "$R/backups"
 OUT="$(backup_in "$R" 022)"; RC=$?
 [ $RC -eq 0 ] && pass "backup.sh exits 0" || fail "backup.sh exit $RC: $OUT"
 check_mode "the backups directory" "$R/backups" 700
-ARC="$(ls -1t "$R"/backups/claudeclaw-*.tar.gz | head -1)"
+ARC="$(ls -1t "$R"/backups/fleet-archive-*.tar.gz | head -1)"
 check_mode "the archive" "$ARC" 600
 
 echo "(c) an even looser umask (000) still ends owner-only"
 R="$(mkrepo c)"
 OUT="$(backup_in "$R" 000)"; RC=$?
 [ $RC -eq 0 ] && pass "backup.sh exits 0" || fail "backup.sh exit $RC: $OUT"
-ARC="$(ls -1t "$R"/backups/claudeclaw-*.tar.gz | head -1)"
+ARC="$(ls -1t "$R"/backups/fleet-archive-*.tar.gz | head -1)"
 check_mode "the backups directory" "$R/backups" 700
 check_mode "the archive" "$ARC" 600
 check_mode "the checksum sidecar" "${ARC%.tar.gz}.sha256" 600

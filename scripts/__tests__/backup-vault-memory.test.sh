@@ -69,7 +69,7 @@ run_backup() {  # run_backup <repo> <stub> [extra env...]; sets OUT, ERR, RC
   env HOME="$TMPDIR_BASE/home-$(basename "$r")" PG_DRILL_BIN_DIR="$r/pgbin" BACKUP_SECURITY_BIN="$stub" "$@" \
     bash "$r/scripts/backup.sh" >"$OUT" 2>"$ERR"; RC=$?
 }
-archive_of() { ls -1t "$1"/backups/claudeclaw-*.tar.gz | head -1; }
+archive_of() { ls -1t "$1"/backups/fleet-archive-*.tar.gz | head -1; }
 listing_has() { tar -tzf "$1" | grep -qE "$2"; }
 
 echo "backup.sh vault + memory coverage"
@@ -112,23 +112,23 @@ PG_LINE="database: not included (PostgreSQL install)"
   mv "$SIDE.moved" "$SIDE"
   # Craft a bad archive that carries the key inside.
   BAD="$TMPDIR_BASE/bad"; mkdir -p "$BAD/repo/store"; echo "$KEY_VALUE" > "$BAD/repo/store/.vault-key"; echo "$PG_LINE" > "$BAD/MANIFEST.txt"
-  ( cd "$BAD" && tar -czf "$R/backups/claudeclaw-20200101-000000.tar.gz" MANIFEST.txt repo )
-  VOUT="$(bash "$R/scripts/verify-restore.sh" "$R/backups/claudeclaw-20200101-000000.tar.gz" 2>&1)"; VRC=$?
+  ( cd "$BAD" && tar -czf "$R/backups/fleet-archive-20200101-000000.tar.gz" MANIFEST.txt repo )
+  VOUT="$(bash "$R/scripts/verify-restore.sh" "$R/backups/fleet-archive-20200101-000000.tar.gz" 2>&1)"; VRC=$?
   [ "$VRC" -eq 1 ] && echo "$VOUT" | grep -q 'INSIDE the archive' && pass "verify-restore FAILS when the key is inside the archive" || fail "key-in-archive not caught (rc=$VRC)"
-  rm -f "$R/backups/claudeclaw-20200101-000000.tar.gz"
+  rm -f "$R/backups/fleet-archive-20200101-000000.tar.gz"
   # Same, but the archived key is the .migrated variant (the regex's optional half).
   BADM="$TMPDIR_BASE/badm"; mkdir -p "$BADM/repo/store"; echo "$KEY_VALUE" > "$BADM/repo/store/.vault-key.migrated"; echo "$PG_LINE" > "$BADM/MANIFEST.txt"
-  ( cd "$BADM" && tar -czf "$R/backups/claudeclaw-20200101-000001.tar.gz" MANIFEST.txt repo )
-  VOUT="$(bash "$R/scripts/verify-restore.sh" "$R/backups/claudeclaw-20200101-000001.tar.gz" 2>&1)"; VRC=$?
+  ( cd "$BADM" && tar -czf "$R/backups/fleet-archive-20200101-000001.tar.gz" MANIFEST.txt repo )
+  VOUT="$(bash "$R/scripts/verify-restore.sh" "$R/backups/fleet-archive-20200101-000001.tar.gz" 2>&1)"; VRC=$?
   [ "$VRC" -eq 1 ] && echo "$VOUT" | grep -q 'INSIDE the archive' && pass "verify-restore FAILS when .vault-key.migrated is inside the archive" || fail ".vault-key.migrated in archive not caught (rc=$VRC)"
-  rm -f "$R/backups/claudeclaw-20200101-000001.tar.gz"
+  rm -f "$R/backups/fleet-archive-20200101-000001.tar.gz"
   # Regression: printf|grep -q under pipefail = SIGPIPE false negative once the
   # listing exceeds the pipe buffer. Pad the listing to >200 KB and put the
   # sentinels/key at the very START, so grep -q exits long before the writer is done.
   BIG="$TMPDIR_BASE/big"; mkdir -p "$BIG/repo/store" "$BIG/repo/pad"
   echo "$KEY_VALUE" > "$BIG/repo/store/.vault-key"; echo '[]' > "$BIG/repo/store/vault.json"; echo "$PG_LINE" > "$BIG/MANIFEST.txt"
   ( cd "$BIG/repo/pad" && for i in $(seq 1 3000); do : > "padding-file-with-a-fairly-long-name-to-inflate-the-listing-$i.txt"; done )
-  BIGA="$R/backups/claudeclaw-20200101-000002.tar.gz"
+  BIGA="$R/backups/fleet-archive-20200101-000002.tar.gz"
   ( cd "$BIG" && tar -czf "$BIGA" MANIFEST.txt repo/store repo/pad )
   [ "$(tar -tzf "$BIGA" | wc -c)" -gt 200000 ] && pass "padded listing is >200 KB" || fail "padded listing too small to exercise the pipe buffer"
   VOUT="$(bash "$R/scripts/verify-restore.sh" "$BIGA" 2>&1)"; VRC=$?

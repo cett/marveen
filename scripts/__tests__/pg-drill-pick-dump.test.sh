@@ -50,7 +50,7 @@ got="$(bash "${PICK}" "${EMPTY_DIR}" "${ROOT}/missing")"
 
 # Files that only look like dumps are not candidates.
 printf 'x\n' > "${OLD_DIR}/fleet-20260103-000000.dump.bak"
-printf 'x\n' > "${OLD_DIR}/claudeclaw-20260103-000000.dump"
+printf 'x\n' > "${OLD_DIR}/legacy-20260103-000000.dump"
 mkdir "${OLD_DIR}/fleet-20260104-000000.dump"
 got="$(bash "${PICK}" "${OLD_DIR}")"
 [[ "${got}" == "${OLD}" ]] && pass "look-alike names and a directory of the dump name are not picked" \
