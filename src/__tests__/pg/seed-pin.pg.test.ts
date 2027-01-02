@@ -16,8 +16,8 @@ import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'
 /** table -> [row count, sha256], for every table that holds a row on a fresh database. */
 const PINNED_SEED: Record<string, [number, string]> = {
   autonomy_categories: [15, 'b1b5f66db40ffcac838d7dadaa3735b46dd1b26fca04bb4249f7a26f90550bf6'],
-  // 204, not 206: the baseline leaves out the two private egress rows of the old chain (a declared deviation, rename-map.json "removed")
-  egress_allowlist: [204, '2480a8eee05cb462aba2f9a0875877692b6e8b07116e2d116177734f8981f103'],
+  // 3, not the 206 of the old chain: the baseline seeds only the GitHub hosts, the rest is the operator's (a declared deviation, rename-map.json "removed")
+  egress_allowlist: [3, 'd6e0b76934d7f75e75f424818769f1418e50de34e9b5dcd51d0abbaccdbf49a0'],
   model_profile_map: [4, '51613a66a1967184b8fb3a54e762210adf4d4fbca43ccc964a6aa72459ee6849'],
   otel_metrics_export_state: [1, '97a8223dff77eea8cd38cc7fcd2e45c4eaca52ef021e6362b860f4d6c4187d17'],
   system_config: [1, 'e5d42b7fdf7fc86fe1cfb4b8c25716b5092eb571b893d863f44bf34366d10ac5'],

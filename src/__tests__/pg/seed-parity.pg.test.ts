@@ -19,7 +19,7 @@ const BASELINE_FILE = path.join(PG_MIGRATIONS, '0001_baseline.sql')
 const BEGIN_MARK = '-- BEGIN GENERATED SEED'
 const END_MARK = '-- END GENERATED SEED'
 /** Row counts of the seed on a fresh database (the six seeded tables). A change to the seed block must change these on purpose. */
-const SEED_COUNTS = { autonomy_categories: 15, egress_allowlist: 204, model_profile_map: 4, otel_metrics_export_state: 1, system_config: 1, tenants: 1 }
+const SEED_COUNTS = { autonomy_categories: 15, egress_allowlist: 3, model_profile_map: 4, otel_metrics_export_state: 1, system_config: 1, tenants: 1 }
 
 /** What the unixepoch() function has to be, as a list of broken promises (empty = fine). The caller provides the transaction. */
 async function unixepochProblems(c: pg.ClientBase): Promise<string[]> {

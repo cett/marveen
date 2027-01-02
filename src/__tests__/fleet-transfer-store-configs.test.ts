@@ -215,16 +215,16 @@ describe('importFleet apply -- overwrite fields (federation/costopsConfig)', () 
 // egressAllowlist moved from a store/*.json file to the egress_allowlist DB
 // table (migration 0056) -- round-tripped as a row array, like autonomy
 // below, not through the file helpers the rest of this suite exercises.
-// Every fresh initDatabase(':memory:') seeds the 204 domains migrations 0056
-// + 0059 bake in (199 + a 7-host quarantine-seed supplement), so assertions
-// build on top of that baseline rather than assuming an empty table.
+// Every fresh initDatabase(':memory:') seeds the three GitHub hosts the baseline
+// migration bakes in, so assertions build on top of that baseline rather than
+// assuming an empty table.
 describe('exportFleet/importFleet -- egressAllowlist (DB-backed)', () => {
-  it('exports egress_allowlist rows as an array, including the 204 migration-seeded domains', async () => {
+  it('exports egress_allowlist rows as an array, including the three migration-seeded hosts', async () => {
     const { insertEgressAllowlistEntry } = await import('../db.js')
     await insertEgressAllowlistEntry({ value: 'source.example.com', type: 'domain', tenant_id: 'default' })
     const { exportFleet } = await import('../web/fleet-transfer.js')
     const fleet = JSON.parse((await exportFleet()).data)
-    expect(fleet.dashboardSettings.egressAllowlist).toHaveLength(205) // 204 seeded, plus the one inserted here
+    expect(fleet.dashboardSettings.egressAllowlist).toHaveLength(4) // 3 seeded, plus the one inserted here
     expect(fleet.dashboardSettings.egressAllowlist).toContainEqual(
       expect.objectContaining({ value: 'source.example.com', type: 'domain', tenant_id: 'default' }),
     )
@@ -237,7 +237,7 @@ describe('exportFleet/importFleet -- egressAllowlist (DB-backed)', () => {
     const { exportFleet } = await import('../web/fleet-transfer.js')
     const exported = await exportFleet()
 
-    // Fresh "target": the two source rows are removed (the 204 seeded defaults stay, as a re-initialised database has them).
+    // Fresh "target": the two source rows are removed (the seeded defaults stay, as a re-initialised database has them).
     await dbx.run("DELETE FROM egress_allowlist WHERE value IN ('source.example.com', 'shared.example.com')")
     await insertEgressAllowlistEntry({ value: 'target-only.example.com', type: 'domain', tenant_id: 'default', added_by: 'target-op' })
     await insertEgressAllowlistEntry({ value: 'shared.example.com', type: 'domain', tenant_id: 'default', added_by: 'target-op' })
@@ -254,11 +254,11 @@ describe('exportFleet/importFleet -- egressAllowlist (DB-backed)', () => {
     expect(rows.find((r) => r.value === 'shared.example.com')?.added_by).toBe('target-op')
   })
 
-  it('import does nothing when the source has no egress rows (the 204 seeded defaults are untouched)', async () => {
+  it('import does nothing when the source has no egress rows (the 3 seeded defaults are untouched)', async () => {
     const fleetJson = JSON.stringify(baseFleetWith({ egressAllowlist: [] }))
     const { importFleet, exportFleet } = await import('../web/fleet-transfer.js')
     await importFleet(fleetJson, { apply: true })
-    expect(JSON.parse((await exportFleet()).data).dashboardSettings.egressAllowlist).toHaveLength(204)
+    expect(JSON.parse((await exportFleet()).data).dashboardSettings.egressAllowlist).toHaveLength(3)
   })
 })
 

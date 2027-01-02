@@ -2,7 +2,7 @@
 // The G3 cutover rules: NEWER is the case a rolled-back build meets, DIVERGED is never overridable, BEHIND is the normal
 // deploy-then-migrate state.
 import { describe, it, expect } from 'vitest'
-import { classifyPgSchema, type AppliedRow, type PgMigrationFile } from '../db-migrations-pg.js'
+import { classifyPgSchema, SUPERSEDED_V1_CHECKSUMS, type AppliedRow, type PgMigrationFile } from '../db-migrations-pg.js'
 
 const file = (version: number, sql = `-- ${version}`): PgMigrationFile => ({
   version,
@@ -65,5 +65,41 @@ describe('classifyPgSchema', () => {
   it('a checksum change wins over NEWER: a known file that changed is always DIVERGED', () => {
     const c = classifyPgSchema([file(1)], new Map([row(1, 'other'), row(2)]))
     expect(c.state).toBe('DIVERGED')
+  })
+
+  describe('the superseded version 1 checksum (pre-cleanup baseline)', () => {
+    const superseded = SUPERSEDED_V1_CHECKSUMS[0]!
+
+    it('pins the former baseline checksum, and only that one', () => {
+      expect(SUPERSEDED_V1_CHECKSUMS).toEqual(['93aedc150d7a2d7f4b6fcd9ac6c62f816d969d69a9ab09e7cfd396a98394dfa9'])
+    })
+
+    it('CURRENT: a database that applied the superseded version 1 starts on this build, without a problem', () => {
+      const c = classifyPgSchema([file(1)], new Map([row(1, superseded)]))
+      expect(c.state).toBe('CURRENT')
+      expect(c.problem).toBeUndefined()
+    })
+
+    it('CURRENT: the superseded version 1 with a shipped version 2 still to apply is BEHIND, not DIVERGED', () => {
+      const c = classifyPgSchema([file(1), file(2)], new Map([row(1, superseded)]))
+      expect(c.state).toBe('BEHIND')
+      expect(c.missing).toEqual([2])
+    })
+
+    it('DIVERGED: any other checksum for version 1 is still refused', () => {
+      const c = classifyPgSchema([file(1)], new Map([row(1, 'other')]))
+      expect(c.state).toBe('DIVERGED')
+    })
+
+    it('DIVERGED: the superseded checksum on another version is refused', () => {
+      const c = classifyPgSchema([file(1), file(2)], new Map([row(1), row(2, superseded)]))
+      expect(c.state).toBe('DIVERGED')
+      expect(c.problem).toMatch(/PG migration 2 .* changed after it was applied/)
+    })
+
+    it('DIVERGED: a null checksum on version 1 is refused, not read as the superseded one', () => {
+      const c = classifyPgSchema([file(1)], new Map([row(1, null)]))
+      expect(c.state).toBe('DIVERGED')
+    })
   })
 })
