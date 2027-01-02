@@ -431,7 +431,7 @@ describe('threads isolation -- real getAgentConversationThreads', () => {
 //
 // Acceptance criterion:
 //   Non-admin tenant_B recall MUST NOT return tenant_A memories.
-//   daily_logs have no tenant_id (Jonas Q3 decision) -- logs are not filtered.
+//   daily_logs have no tenant_id (owner Q3 decision) -- logs are not filtered.
 
 describe('/api/recall memories isolation -- real recallSearch', () => {
   const recallMemsForTenant = async (agentId: string, tenantId: string, query: string) =>

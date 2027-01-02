@@ -212,10 +212,10 @@ describe('tryHandleSettings', () => {
       mocks.validateSettingValue.mockReturnValueOnce({ ok: true, value: 'secret-value' })
       mocks.setOverride.mockReturnValueOnce({ ok: true })
       const { ctx, body } = makeCtx({
-        method: 'POST', path: '/api/settings', body: { key: 'test.visible', value: 'x', actor: 'jonas' },
+        method: 'POST', path: '/api/settings', body: { key: 'test.visible', value: 'x', actor: 'owner' },
       })
       await tryHandleSettings(ctx)
-      expect(mocks.logConfigChange).toHaveBeenCalledWith('test.visible', expect.anything(), 'secret-value', 'jonas')
+      expect(mocks.logConfigChange).toHaveBeenCalledWith('test.visible', expect.anything(), 'secret-value', 'owner')
       expect((body() as any).key).toBe('test.visible')
     })
 

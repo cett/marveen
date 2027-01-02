@@ -1575,30 +1575,30 @@ describe('parkedChannelInput (stuck channel-block gate + truncation guard)', () 
   })
 
   it('extracts a COMPLETE single-line parked channel block with chat_id', () => {
-    const pane = wrap(['❯ <channel source="plugin:telegram:telegram" chat_id="1268077055" message_id="999" ts="2026-06-05T10:00:00Z">Szia, mi a helyzet?</channel>'])
+    const pane = wrap(['❯ <channel source="plugin:telegram:telegram" chat_id="1700000001" message_id="999" ts="2026-06-05T10:00:00Z">Szia, mi a helyzet?</channel>'])
     const r = parkedChannelInput(pane)
     expect(r).not.toBeNull()
     expect(r!.complete).toBe(true)
-    expect(r!.chatId).toBe('1268077055')
+    expect(r!.chatId).toBe('1700000001')
     expect(r!.block).toContain('</channel>')
-    expect(r!.block).toContain('chat_id="1268077055"')
+    expect(r!.block).toContain('chat_id="1700000001"')
   })
 
   it('reconstructs a wrapped multi-line block when chat_id stays intact', () => {
     // Terminal wrap splits message_id but NOT chat_id -> still recoverable.
     const pane = wrap([
-      '❯ <channel source="plugin:telegram:telegram" chat_id="1268077055" mess',
+      '❯ <channel source="plugin:telegram:telegram" chat_id="1700000001" mess',
       'age_id="999" ts="2026-06-05T10:00:00Z">Hosszu uzenet ami tobb sorba',
       'tordelodott a terminal szelessegen.</channel>',
     ])
     const r = parkedChannelInput(pane)
     expect(r).not.toBeNull()
     expect(r!.complete).toBe(true)
-    expect(r!.chatId).toBe('1268077055')
+    expect(r!.chatId).toBe('1700000001')
   })
 
   it('flags complete:false when the closing </channel> scrolled off (truncated)', () => {
-    const pane = wrap(['❯ <channel source="plugin:telegram:telegram" chat_id="1268077055" ts="2026-06-05T10:00:00Z">Az uzenet vege lescrollozott es nincs zaro tag'])
+    const pane = wrap(['❯ <channel source="plugin:telegram:telegram" chat_id="1700000001" ts="2026-06-05T10:00:00Z">Az uzenet vege lescrollozott es nincs zaro tag'])
     const r = parkedChannelInput(pane)
     expect(r).not.toBeNull()
     expect(r!.complete).toBe(false)
@@ -1820,14 +1820,14 @@ describe('parked input rendered with a non-breaking space (U+00A0) after ❯', (
   it('recovers an NBSP-prompted parked CHANNEL block with the correct chat_id', () => {
     const pane = [
       '', SEP,
-      `❯${NBSP}<channel source="plugin:telegram:telegram" chat_id="1268077055" message_id="999" ts="2026-06-05T10:00:00Z">message body</channel>`,
+      `❯${NBSP}<channel source="plugin:telegram:telegram" chat_id="1700000001" message_id="999" ts="2026-06-05T10:00:00Z">message body</channel>`,
       SEP,
       '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
     ].join('\n')
     const r = parkedChannelInput(pane)
     expect(r).not.toBeNull()
     expect(r!.complete).toBe(true)
-    expect(r!.chatId).toBe('1268077055')
+    expect(r!.chatId).toBe('1700000001')
   })
 
   // Real stranded messages are long and the TUI wraps them across input-box

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { detectsFirstRunGate, detectPaneState, detectsBlockingMenu } from '../pane-state.js'
 
-// Fresh-install first-run gate detection (card 5F37BB84, Oligo2000 VPS
+// Fresh-install first-run gate detection (a VPS install,
 // 2026-07-22). A sub-agent session parked on a Claude Code first-run dialog
 // (folder-trust / bypass-permissions acceptance / login picker) has no idle
 // footer and no busy signal, so detectPaneState reads 'unknown' and every
@@ -16,7 +16,7 @@ const TRUST_PANE = [
   '╭──────────────────────────────────────────────────╮',
   '│ Do you trust the files in this folder?           │',
   '│                                                  │',
-  '│ /home/gabor/marveen/agents/nova                  │',
+  '│ /home/owner/marveen/agents/agent-a               │',
   '│                                                  │',
   '│ Claude Code may read, analyze and edit files in  │',
   '│ this folder.                                     │',
@@ -73,7 +73,7 @@ const WELCOME_TOUR_PANE = [
 const FRESH_SESSION_PROMPT_PANE = [
   ' Welcome to Claude Code',
   '',
-  ' model: claude-opus-4-8   cwd: /home/gabor/marveen/agents/nova',
+  ' model: claude-opus-4-8   cwd: /home/owner/marveen/agents/agent-a',
   '',
   '──────────────────────────────────────────────────',
   ' ❯ ',

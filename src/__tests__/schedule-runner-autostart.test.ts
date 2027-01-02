@@ -126,12 +126,12 @@ describe('schedule-runner heartbeat prefix is injection-free', () => {
 
 describe('chatIdFromAccessConfig (pure core)', () => {
   it('returns the first DM allowlist entry', () => {
-    expect(chatIdFromAccessConfig({ allowFrom: ['1268077055'], groups: {} })).toBe('1268077055')
+    expect(chatIdFromAccessConfig({ allowFrom: ['1700000001'], groups: {} })).toBe('1700000001')
     expect(chatIdFromAccessConfig({ allowFrom: ['111', '222'] })).toBe('111')
   })
 
   it('accepts numeric entries and trims strings', () => {
-    expect(chatIdFromAccessConfig({ allowFrom: [1268077055] })).toBe('1268077055')
+    expect(chatIdFromAccessConfig({ allowFrom: [1700000001] })).toBe('1700000001')
     expect(chatIdFromAccessConfig({ allowFrom: [' 42 '] })).toBe('42')
   })
 

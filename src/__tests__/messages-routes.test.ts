@@ -642,12 +642,12 @@ describe('POST /api/messages: no_pii_scrub review-gate', () => {
     vi.mocked(db.createAgentMessage).mockResolvedValueOnce({ id: 102, from_agent: 'test-owner', to_agent: 'agent-b', origin_note: null } as any)
     const { ctx, out } = makeCtx('POST', '/api/messages', {
       from: 'test-owner', to: 'agent-b', content: 'health metrics here', no_pii_scrub: true,
-    }, { role: 'admin', auth: { kind: 'session', user: 'jonas' } })
+    }, { role: 'admin', auth: { kind: 'session', user: 'owner' } })
     await tryHandleMessages(ctx)
     expect(out.status).toBe(200)
     expect(vi.mocked(scrubPiiFromContent)).not.toHaveBeenCalled()
     expect(vi.mocked(db.writeAgentAuditLog)).toHaveBeenCalledWith(
-      expect.objectContaining({ agent_id: 'jonas', entity: 'message', action: 'pii_scrub_bypass', entity_id: 102 }),
+      expect.objectContaining({ agent_id: 'owner', entity: 'message', action: 'pii_scrub_bypass', entity_id: 102 }),
     )
   })
 
@@ -678,7 +678,7 @@ describe('POST /api/messages: no_pii_scrub review-gate', () => {
     vi.mocked(db.createAgentMessage).mockResolvedValueOnce({ id: 104, from_agent: 'test-owner', to_agent: 'agent-b', origin_note: null } as any)
     const { ctx, out } = makeCtx('POST', '/api/messages', {
       from: 'test-owner', to: 'agent-b', content: 'ordinary message',
-    }, { role: 'admin', auth: { kind: 'session', user: 'jonas' } })
+    }, { role: 'admin', auth: { kind: 'session', user: 'owner' } })
     await tryHandleMessages(ctx)
     expect(out.status).toBe(200)
     expect(vi.mocked(scrubPiiFromContent)).toHaveBeenCalled()
@@ -732,20 +732,20 @@ describe('POST /api/messages: #924 audit principal resolves from the auth gate, 
   it('a forged from is recorded verbatim, but the real authenticated session user rides along as principal', async () => {
     // Impersonation shape: `from` claims to be "agent-x" (self-declared,
     // unverifiable), but the request actually came from a real human session
-    // logged in as "jonas". Non-admin role so the no_pii_scrub bypass is
+    // logged in as "owner". Non-admin role so the no_pii_scrub bypass is
     // denied and the attempt is audited -- the row must show BOTH: what was
     // claimed (from) and who was actually authenticated (principal).
     const db = await import('../db.js')
     vi.mocked(db.createAgentMessage).mockResolvedValueOnce({ id: 202, from_agent: 'agent-x', to_agent: 'agent-b', origin_note: null } as any)
     const { ctx, out } = makeCtx('POST', '/api/messages', {
       from: 'agent-x', to: 'agent-b', content: 'health metrics here', no_pii_scrub: true,
-    }, { role: 'viewer', auth: { kind: 'session', user: 'jonas' } })
+    }, { role: 'viewer', auth: { kind: 'session', user: 'owner' } })
     await tryHandleMessages(ctx)
     expect(out.status).toBe(200)
     expect(vi.mocked(db.writeAgentAuditLog)).toHaveBeenCalledWith(
       expect.objectContaining({
         agent_id: 'agent-x', action: 'pii_scrub_attempt_denied',
-        detail: { from: 'agent-x', authKind: 'session', principal: 'jonas', principalSource: 'session' },
+        detail: { from: 'agent-x', authKind: 'session', principal: 'owner', principalSource: 'session' },
       }),
     )
   })
@@ -771,13 +771,13 @@ describe('POST /api/messages: #924 audit principal resolves from the auth gate, 
     vi.mocked(db.createAgentMessage).mockResolvedValueOnce({ id: 204, from_agent: 'agent-a', to_agent: 'agent-b', origin_note: null } as any)
     const { ctx, out } = makeCtx('POST', '/api/messages', {
       from: 'agent-a', to: 'agent-b', content: 'health metrics here', no_pii_scrub: true,
-    }, { role: 'admin', auth: { kind: 'device', device: 'iphone-jonas' } })
+    }, { role: 'admin', auth: { kind: 'device', device: 'iphone-owner' } })
     await tryHandleMessages(ctx)
     expect(out.status).toBe(200)
     expect(vi.mocked(db.writeAgentAuditLog)).toHaveBeenCalledWith(
       expect.objectContaining({
         agent_id: 'agent-a', action: 'pii_scrub_attempt_denied',
-        detail: { from: 'agent-a', authKind: 'device', principal: 'iphone-jonas', principalSource: 'device' },
+        detail: { from: 'agent-a', authKind: 'device', principal: 'iphone-owner', principalSource: 'device' },
       }),
     )
   })
@@ -787,13 +787,13 @@ describe('POST /api/messages: #924 audit principal resolves from the auth gate, 
     vi.mocked(db.createAgentMessage).mockResolvedValueOnce({ id: 205, from_agent: 'test-owner', to_agent: 'agent-b', origin_note: null } as any)
     const { ctx, out } = makeCtx('POST', '/api/messages', {
       from: 'test-owner', to: 'agent-b', content: 'health metrics here', no_pii_scrub: true,
-    }, { role: 'admin', auth: { kind: 'session', user: 'jonas' } })
+    }, { role: 'admin', auth: { kind: 'session', user: 'owner' } })
     await tryHandleMessages(ctx)
     expect(out.status).toBe(200)
     expect(vi.mocked(db.writeAgentAuditLog)).toHaveBeenCalledWith(
       expect.objectContaining({
-        agent_id: 'jonas', action: 'pii_scrub_bypass', entity_id: 205,
-        detail: { from: 'test-owner', to: 'agent-b', principal: 'jonas', principalSource: 'session' },
+        agent_id: 'owner', action: 'pii_scrub_bypass', entity_id: 205,
+        detail: { from: 'test-owner', to: 'agent-b', principal: 'owner', principalSource: 'session' },
       }),
     )
   })

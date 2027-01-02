@@ -62,7 +62,7 @@ const telegramProvider: ChannelProvider = {
   pluginPaneId: 'plugin:telegram:telegram',
   envKeys: ['TELEGRAM_BOT_TOKEN'],
   stateDir: 'telegram',
-  chatIdFormat: 'numeric (e.g. 1268077055)',
+  chatIdFormat: 'numeric (e.g. 1700000001)',
 
   async sendMessage(token, chatId, text, parseMode) {
     const payload: Record<string, string> = { chat_id: chatId, text }

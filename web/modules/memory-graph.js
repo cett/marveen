@@ -42,7 +42,7 @@ export const GRAPH_TIER_GLOW = {
   warm:   '#ff9a70',
   cold:   '#8fc1ff',
   shared: '#e3cf5e',
-  import: '#39FF14',  // neon green per Jónás spec
+  import: '#39FF14',  // neon green per owner spec
 }
 
 const GRAPH_TIER_BG = {
