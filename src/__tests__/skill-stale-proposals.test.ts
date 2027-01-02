@@ -106,6 +106,39 @@ describe('the notice to the submitter', () => {
     expect(rows[0].content).not.toContain('allowed-tools')
   })
 
+  it('the notice asks for a resubmission when the change is still wanted', async () => {
+    await liveSkill('agent/a/resubmit')
+    await propose('agent/a/resubmit', PRIVILEGED, AGENT)
+    await updateSkill('agent/a/resubmit', { description: 'edited' }, SYSTEM, {})
+    const rows = await dbx.all<{ content: string }>("SELECT content FROM agent_messages WHERE to_agent = 'agent-a'")
+    expect(rows[0].content).toContain('küldd újra')
+    expect(rows[0].content).not.toContain('Nincs teendőd')
+  })
+
+  it('a revoked skill sends no notice: the proposal is closed, not to be resubmitted', async () => {
+    await liveSkill('agent/a/revoked-quiet')
+    const id = await propose('agent/a/revoked-quiet', PRIVILEGED, AGENT)
+    await revokeSkill('agent/a/revoked-quiet', SYSTEM, 'withdrawn')
+    expect(await revisionRow(id)).toMatchObject({ status: 'expired', decision_ref: 'superseded:skill_not_live' })
+    const rows = await dbx.all("SELECT id FROM agent_messages WHERE to_agent = 'agent-a'")
+    expect(rows).toHaveLength(0)
+  })
+
+  it('a pending create closes when its placeholder is deleted', async () => {
+    const r = await createSkill({ id: 'agent/a/create-gone', name: 'c', content: PRIVILEGED, tenant_id: 'fleet' }, SYSTEM, {}, { gatePrivilege: true })
+    if (r.outcome !== 'pending') throw new Error('expected a pending create')
+    expect(await deleteSkill('agent/a/create-gone', SYSTEM, {}, { requireLive: false })).toBe(true)
+    expect(await revisionRow(r.revision.id)).toMatchObject({ status: 'expired', decision_ref: 'superseded:skill_not_live' })
+  })
+
+  it('a pending create whose skill is no longer pending_review is listed as stale, and activation agrees', async () => {
+    const r = await createSkill({ id: 'agent/a/create-stale', name: 'c', content: PRIVILEGED, tenant_id: 'fleet' }, SYSTEM, {}, { gatePrivilege: true })
+    if (r.outcome !== 'pending') throw new Error('expected a pending create')
+    await dbx.run("UPDATE skills SET status = 'live' WHERE id = 'agent/a/create-stale'")
+    expect((await listPendingRevisions('agent/a/create-stale'))[0]).toMatchObject({ id: r.revision.id, stale: true, stale_reason: 'skill_not_live' })
+    expect(await decideSkillRevision(r.revision.id, 'activate', REVIEWER)).toEqual({ outcome: 'skill_not_decidable' })
+  })
+
   it('a system submitter gets no notice', async () => {
     await liveSkill('agent/a/no-notice')
     await propose('agent/a/no-notice', PRIVILEGED)

@@ -148,11 +148,13 @@ describe('decideSkillRevision', () => {
   it('F1: a skill deleted after a create was proposed is not phantom-activated', async () => {
     const id = await pendingCreate('agent/a/deleted-first')
     await deleteSkill('agent/a/deleted-first', { kind: 'human', id: 'admin-1' }, {}, { requireLive: false })
+    // the delete closed the pending create with its placeholder, so the decision finds it no longer pending
     const result = await decideSkillRevision(id, 'activate', { kind: 'human', id: 'admin-2' })
-    expect(result).toEqual({ outcome: 'skill_not_decidable' })
+    expect(result).toEqual({ outcome: 'not_pending' })
     expect(await getSkill('agent/a/deleted-first')).toBeUndefined()
-    // the revision must stay 'pending', not left dangling as 'activated' with nothing to show for it
-    expect(await listPendingRevisions('agent/a/deleted-first')).toHaveLength(1)
+    // closed, not left dangling as 'activated' with nothing to show for it, and no longer listed as pending
+    expect(await dbx.get('SELECT status, decision_ref FROM skill_revisions WHERE id = ?', id)).toEqual({ status: 'expired', decision_ref: 'superseded:skill_not_live' })
+    expect(await listPendingRevisions('agent/a/deleted-first')).toHaveLength(0)
   })
 
   it('F2: a modify proposal activated after a newer one already landed is refused as stale', async () => {

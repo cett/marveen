@@ -142,7 +142,8 @@ export function hashSkillState(content: string, description: string, files: read
  *  - 'skill_not_live': the skill is revoked (disabled), deleted, or not live any more,
  *  - 'text_moved': a proposal recorded before the state hash existed (migration 0095): the SKILL.md text differs from
  *    the latest activated revision.
- * A 'create' proposal has no prior state to compare, so it is never stale here.
+ * A 'create' proposal waits for its placeholder: it is stale unless the skill is still 'pending_review'. A 'modify' of a
+ * skill still waiting for its own review is not stale (activation refuses it as not decidable until the skill is live).
  */
 export type StaleReason = 'state_moved' | 'skill_not_live' | 'text_moved'
 
@@ -158,8 +159,10 @@ export function staleReason(
   files: readonly FileFacts[],
   latestActivatedSha: string | null,
 ): StaleReason | null {
-  if (rev.action === 'create') return null
-  if (live === undefined || live.status !== 'live') return 'skill_not_live'
+  if (rev.action === 'create') return live?.status === 'pending_review' ? null : 'skill_not_live'
+  if (live === undefined) return 'skill_not_live'
+  if (live.status === 'pending_review') return null
+  if (live.status !== 'live') return 'skill_not_live'
   if (rev.prev_state_sha256 !== null) {
     return hashSkillState(live.content, live.description, files) === rev.prev_state_sha256 ? null : 'state_moved'
   }
@@ -176,7 +179,7 @@ async function latestActivatedSha(db: SqlOps, skillId: string, excludeId: number
 }
 
 /**
- * Closes the pending 'modify' proposals of a skill that the live state has outrun: status 'expired', decision_ref
+ * Closes the pending proposals (modify and create) of a skill that the live state has outrun: status 'expired', decision_ref
  * 'superseded:<reason>', no decider. The proposed text stays on the row. Each close is audited, and an agent submitter gets
  * a system notice once the transaction commits (afterOutermostCommit). Call it inside the transaction of the live write, AFTER
  * the write and under the skill-row lock (writeSkillRevision and the activation take it first), so the close and the write
@@ -185,7 +188,7 @@ async function latestActivatedSha(db: SqlOps, skillId: string, excludeId: number
  */
 export async function closeStaleProposals(tx: SqlOps, skillId: string, opts: { gone?: boolean; now: number }): Promise<number> {
   const pending = await tx.all<SkillRevisionRow>(
-    "SELECT * FROM skill_revisions WHERE skill_id = ? AND status = 'pending' AND action = 'modify' ORDER BY seq", skillId)
+    "SELECT * FROM skill_revisions WHERE skill_id = ? AND status = 'pending' AND action IN ('modify', 'create') ORDER BY seq", skillId)
   if (pending.length === 0) return 0
   const live = await tx.get<LiveSkillFacts & { tenant_id: string }>('SELECT status, content, description, tenant_id FROM skills WHERE id = ?', skillId)
   const files = await tx.all<FileFacts>('SELECT rel_path, mode, content FROM skill_files WHERE skill_id = ?', skillId)
@@ -207,7 +210,8 @@ export async function closeStaleProposals(tx: SqlOps, skillId: string, opts: { g
       detail: { seq: rev.seq, decision: 'expire', reason },
       tenant_id: rev.tenant_id,
     }, tx)
-    if (rev.author_kind === 'agent' && rev.submitted_by) queueSupersededNotice(rev, rev.submitted_by, reason)
+    // A proposal for a skill that was revoked or deleted is not to be resubmitted: no notice for that case.
+    if (rev.author_kind === 'agent' && rev.submitted_by && reason !== 'skill_not_live') queueSupersededNotice(rev, rev.submitted_by, reason)
     closed++
   }
   return closed
@@ -215,7 +219,7 @@ export async function closeStaleProposals(tx: SqlOps, skillId: string, opts: { g
 
 /** The notice to the agent that proposed a change, sent once its transaction has committed. Carries no proposal text. */
 function queueSupersededNotice(rev: SkillRevisionRow, submitter: string, reason: StaleReason): void {
-  const text = `[Rendszer] A(z) ${rev.skill_id} skill élő állapota megváltozott, ezért a ${rev.seq}. számú módosítási javaslatod elavult és lezárult (ok: ${reason}). A szövege megmaradt a dashboardon. Nincs teendőd.`
+  const text = `[Rendszer] A(z) ${rev.skill_id} skill élő állapota megváltozott, ezért a ${rev.seq}. számú javaslatod elavult és lezárult (ok: ${reason}). Ha a változtatásra még szükség van, kérjük, küldd újra. A szövege megmaradt a dashboardon.`
   const queued = afterOutermostCommit(async () => {
     await createAgentMessage('system', submitter, text, 'skill-stale-proposal', null, rev.tenant_id, null, true)
   })
@@ -605,6 +609,8 @@ export async function decideSkillRevision(
           if (skill && skill.status === 'pending_review') {
             await tx.run('DELETE FROM skill_files WHERE skill_id = ?', revision.skill_id)
             await tx.run('DELETE FROM skills WHERE id = ?', revision.skill_id)
+            // The placeholder is gone: every other pending proposal of that skill closes with it.
+            await closeStaleProposals(tx, revision.skill_id, { gone: true, now })
           }
         }
         await writeAgentAuditLog({

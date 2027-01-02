@@ -398,8 +398,15 @@ function _reviewBadge(text) {
   return span
 }
 
+// Literal keys only: the language check reads the key names out of the source.
+const SKILL_STALE_REASON_KEYS = {
+  state_moved: 'skills.review.stale_reason.state_moved',
+  skill_not_live: 'skills.review.stale_reason.skill_not_live',
+  text_moved: 'skills.review.stale_reason.text_moved',
+}
+
 function _reviewStaleBadge(rev) {
-  return _reviewBadge(`${t('skills.review.stale')}: ${t('skills.review.stale_reason.' + rev.stale_reason)}`)
+  return _reviewBadge(`${t('skills.review.stale')}: ${t(SKILL_STALE_REASON_KEYS[rev.stale_reason] || 'skills.review.stale')}`)
 }
 
 function buildSkillReviewRow(rev) {
