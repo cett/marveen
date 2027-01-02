@@ -43,6 +43,7 @@ export const BACKGROUND_JOBS = {
   'token-usage-collector': { file: 'src/web.ts', role: 'system', note: 'transcript token usage per agent; the rows (each stamped with its agent tenant as a value) and the file cursor (a global row) commit in ONE transaction, so the job stays one system context instead of a tenant block per agent' },
   'approval-timeout-sweeper': { file: 'src/web/routes/approvals.ts', role: 'system', note: 'expires pending approvals every minute' },
   'blackboard-stale-sweeper': { file: 'src/web/blackboard-stale-sweeper.ts', role: 'system', note: 'marks stale blackboard rows and plan bindings' },
+  'done-notice-recipient-watch': { file: 'src/web/done-notice-recipient-watch.ts', role: 'system', note: 'compares the done-notice recipient in the vault with the fingerprint the owner saved, at boot and hourly; a difference is journalled and the owner told' },
   'channel-credential-drift': { file: 'src/web/channel-credentials.ts', role: 'system', note: 'compares channel credentials with their stored baseline' },
   'channel-monitor': { file: 'src/web/channel-monitor.ts', role: 'system', note: 'channel session health check, may stop or restart a session' },
   'channel-request-watcher': { file: 'src/web/channel-request-watcher.ts', role: 'system', note: 'channel audit trail into the pending channel requests' },

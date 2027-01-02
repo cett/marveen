@@ -19,14 +19,15 @@ anyone else goes through scripts/gmail-send.py, which has the gate. A ratchet (s
 keeps the send route literal out of every other file.
 
 One more, named entry point exists for ONE other recipient: send_done_notification(), used by the owner-approved,
-automatic done-card notifier (a heartbeat task outside this repository). It accepts exactly one fixed outside
-address, pinned below as a SHA-256 constant (so no personal address lives in this public file), with the same strict
-header check; any other address is refused. It takes no configuration from the environment, argv or a file, and a
-new address can only enter through a code change and review. The caller does not write the message: it hands over a
-task name, a status (one of a fixed set) and a time, and the text comes from a template in this file (the name is
-reduced to letters, digits, spaces and a few separators, so no link or free-form sentence fits through it). It is also
-rate-limited (at most 6 notices per rolling hour, state under store/) and fails closed: if that state cannot be read
-or written, nothing is sent.
+automatic done-card notifier (a heartbeat task outside this repository). It mails exactly one outside address, the one
+the vault holds under `done-notice-recipient` (so no personal address lives in this public file), read at send time
+through scripts/done-notice-recipient.mjs, with the same strict header check; any other address is refused. Only a
+person logged in to the dashboard writes that entry. Without a usable entry nothing is sent (DoneNoticeOff), and an
+unreadable vault sends nothing either (DoneNoticeVaultUnavailable). The environment, argv and files beside the vault do
+not choose the recipient. The caller does not write the message: it hands over a task name, a status (one of a fixed
+set) and a time, and the text comes from a template in this file (the name is reduced to letters, digits, spaces and a
+few separators, so no link or free-form sentence fits through it). It is also rate-limited (at most 6 notices per
+rolling hour, state under store/) and fails closed: if that state cannot be read or written, nothing is sent.
 
 The refresh_token / access_token are never printed; only one of the fixed
 outcome strings below goes to stdout.
@@ -46,6 +47,8 @@ import json
 import math
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -57,6 +60,11 @@ import agent_token  # noqa: E402
 from datetime import datetime
 from email.header import Header
 from email.mime.text import MIMEText
+
+try:
+    import pwd
+except ImportError:  # pragma: no cover - not reachable on macOS / Linux
+    pwd = None
 
 try:
     import fcntl  # POSIX only: the done-notice rate limit needs it; without it the notifier fails closed
@@ -229,10 +237,18 @@ def send_via_gmail(access_token, raw_mime):
     return _post_to_gmail(access_token, raw_mime)
 
 
-# SHA-256 of the lower-cased address of the ONE outside recipient of the automatic done-card notifier (owner decision
-# 2026-10-19). A hash, not the address: this file is public. It is a constant on purpose: not read from the environment,
-# argv or any file; changing it is a code change that goes through review (SECURITY.md).
-_DONE_NOTIFY_RECIPIENT_SHA256 = "bf6d1ab3e7185314bfca9ecaf9a3785f9b26401a95bd6a9d383209ab82754bf3"
+# The ONE outside recipient of the automatic done-card notifier lives in the vault (id `done-notice-recipient`, owner
+# decision 2027-01-02), not in this file. It is read at send time by the helper below, which can print that one entry
+# and no other. The helper is started from this file's own directory with a clean environment, so the caller's
+# FLEET_STORE_DIR (or anything else it exports) does not choose the vault. A module attribute so a test can point it
+# elsewhere.
+_DONE_NOTICE_RECIPIENT_HELPER = os.path.join(SCRIPT_DIR, "done-notice-recipient.mjs")
+_DONE_NOTICE_HELPER_TIMEOUT_SECONDS = 30
+# Looked up in this order before the caller's PATH, so a `node` planted on PATH does not shadow an installed one.
+_NODE_CANDIDATES = ("/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node")
+# The same pattern as isPlainAddress() in src/web/vault-reserved.ts: exactly one plain address, nothing around it.
+_PLAIN_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
+_MAX_ADDRESS_LENGTH = 254
 
 
 # The recipient is fixed, so what is left to bound is how much a (possibly injected) caller can push out through it.
@@ -261,8 +277,8 @@ _DONE_NOTICE_WINDOW_SECONDS = 3600
 _DONE_NOTICE_LOCK_WAIT_SECONDS = 5
 DONE_NOTICE_STATE = os.path.join(REPO_ROOT, "store", "done-notice-state.json")
 
-# One line per attempt that passed every check and is about to be sent: time, first 8 hex characters of the pin hash,
-# body length. Never the text. A module attribute (not an environment variable) so a test can point it elsewhere.
+# One line per attempt that passed every check and is about to be sent: time, first 8 hex characters of the SHA-256
+# of the recipient (it shows in the log when the recipient changed), body length. Never the text. A module attribute (not an environment variable) so a test can point it elsewhere.
 DONE_NOTICE_LOG = os.path.join(REPO_ROOT, "store", "done-notice.log")
 
 
@@ -275,6 +291,64 @@ class DoneNoticeStateError(SelfSendOnly):
     Fail closed: without a trustworthy count there is no limit, so there is no mail."""
 
 
+class DoneNoticeOff(SelfSendOnly):
+    """The vault holds no usable recipient (no entry, or not exactly one plain address): the notifier is off and
+    nothing was sent. The owner adds the entry on the dashboard's Vault page."""
+
+    outcome = "DONE_NOTICE_OFF_NO_RECIPIENT"
+
+    def __init__(self):
+        super().__init__(self.outcome)
+
+
+class DoneNoticeVaultUnavailable(SelfSendOnly):
+    """The vault could not be asked or could not be read; nothing was sent."""
+
+    outcome = "DONE_NOTICE_VAULT_UNAVAILABLE"
+
+    def __init__(self):
+        super().__init__(self.outcome)
+
+
+def _find_node():
+    for candidate in _NODE_CANDIDATES:
+        if os.access(candidate, os.X_OK):
+            return candidate
+    return shutil.which("node")
+
+
+def _helper_env():
+    """The whole environment of the helper. HOME comes from the account database, not from the caller (the Keychain
+    is looked up under it)."""
+    env = {"PATH": "/usr/bin:/bin"}
+    if pwd is not None:
+        account = pwd.getpwuid(os.getuid())
+        env.update({"HOME": account.pw_dir, "USER": account.pw_name, "LOGNAME": account.pw_name})
+    return env
+
+
+def read_done_notice_recipient():
+    """The recipient the vault holds, lower-cased. Raises DoneNoticeOff (no entry, or not one plain address) or
+    DoneNoticeVaultUnavailable (no node, no build, unreadable vault, timeout). Neither message carries a value."""
+    node = _find_node()
+    if not node:
+        raise DoneNoticeVaultUnavailable()
+    try:
+        proc = subprocess.run([node, _DONE_NOTICE_RECIPIENT_HELPER], env=_helper_env(), cwd=SCRIPT_DIR,
+                              stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=_DONE_NOTICE_HELPER_TIMEOUT_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        raise DoneNoticeVaultUnavailable() from None
+    if proc.returncode == 3:
+        raise DoneNoticeOff()
+    if proc.returncode != 0:
+        raise DoneNoticeVaultUnavailable()
+    value = proc.stdout.decode("utf-8", "replace").strip()
+    if len(value) > _MAX_ADDRESS_LENGTH or not _PLAIN_ADDRESS.fullmatch(value):
+        raise DoneNoticeOff()
+    return value.casefold()
+
+
 def _parsed_to(raw_mime):
     """The one `To` value of the base64url message as the parser sees it (what Gmail will mail), or None if there is not
     exactly one."""
@@ -284,10 +358,10 @@ def _parsed_to(raw_mime):
     return values[0] if len(values) == 1 else None
 
 
-def _log_done_notice(body_len):
+def _log_done_notice(recipient, body_len):
     """Append the one-line trace. Fails closed: if the trace cannot be written the notice is not sent (OSError)."""
     line = "%s %s %d\n" % (datetime.now().astimezone().isoformat(timespec="seconds"),
-                           _DONE_NOTIFY_RECIPIENT_SHA256[:8], body_len)
+                           hashlib.sha256(recipient.encode("utf-8")).hexdigest()[:8], body_len)
     with open(DONE_NOTICE_LOG, "a", encoding="utf-8") as fh:
         fh.write(line)
 
@@ -345,7 +419,7 @@ def _read_notice_state(now):
     except FileNotFoundError:
         # First use. Known limit, documented in SECURITY.md: the counter is a file, so whoever can delete it as this user
         # resets it; that user can equally edit this script, so a file cannot be stronger than its permissions. What a
-        # reset buys is bounded anyway: 6 fixed-template notices to the one pinned recipient per window.
+        # reset buys is bounded anyway: 6 fixed-template notices to the one vault recipient per window.
         return [], False
     except (OSError, UnicodeDecodeError) as exc:
         raise DoneNoticeStateError("the send-rate state cannot be read") from exc
@@ -415,31 +489,32 @@ def _reserve_done_notice_slot():
 
 
 def send_done_notification(access_token, recipient, task_name, status, done_at):
-    """The named entry point of the done-card notifier: mail `recipient`, which must be the one pinned address, and only
-    it. The caller supplies no message text: subject and body come from a fixed template filled with the task name
+    """The named entry point of the done-card notifier: mail `recipient`, which must be the address the vault holds
+    (read_done_notice_recipient), and only it. The caller supplies no message text: subject and body come from a fixed template filled with the task name
     (reduced, see _compose_done_notice), the status (one of _DONE_NOTICE_STATUS_LABELS) and the time (epoch seconds).
     Applies the same strict header check as the self-send (exactly one To equal to the recipient, no other
-    recipient-bearing header), then checks the pin against the To value that is actually going into the message. Plain
+    recipient-bearing header), then checks the To value that is actually going into the message against the vault's. Plain
     text only, at most 6 notices per rolling hour (the place is taken only once every check has passed, and the
     attempt spends it), one log line per send. Raises SelfSendOnly (nothing sent) for any other address, an unusable
-    value or a non-plain message; DoneNoticeRateLimited at the limit; DoneNoticeStateError (both are SelfSendOnly) when
-    the rate state cannot be trusted."""
+    value or a non-plain message; DoneNoticeOff / DoneNoticeVaultUnavailable (their `outcome` names which) when there
+    is no recipient to be had; DoneNoticeRateLimited at the limit; DoneNoticeStateError when the rate state cannot be
+    trusted (all of these are SelfSendOnly)."""
     subject, body = _compose_done_notice(task_name, status, done_at)
     given = str(recipient).strip().casefold() if isinstance(recipient, str) else ""
     if not given:
         raise SelfSendOnly("the recipient is not the one address the done-card notifier may mail")
+    pinned = read_done_notice_recipient()
     raw_mime = build_raw_mime(given, subject, body)
     assert_self_addressed(raw_mime, given)
     # The pin runs LAST and on the parsed To header of the finished message, not on the raw input.
     actual = _parsed_to(raw_mime)
-    if actual is None or not hmac.compare_digest(hashlib.sha256(actual.casefold().encode("utf-8")).hexdigest(),
-                                                 _DONE_NOTIFY_RECIPIENT_SHA256):
+    if actual is None or not hmac.compare_digest(actual.casefold().encode("utf-8"), pinned.encode("utf-8")):
         raise SelfSendOnly("the recipient is not the one address the done-card notifier may mail")
     raw = base64.urlsafe_b64decode(raw_mime.encode("ascii") + b"=" * (-len(raw_mime) % 4))
     if email.message_from_bytes(raw, policy=email.policy.default).get_content_type() != "text/plain":
         raise SelfSendOnly("the notice is not plain text")
     _reserve_done_notice_slot()
-    _log_done_notice(len(body.encode("utf-8")))
+    _log_done_notice(pinned, len(body.encode("utf-8")))
     return _post_to_gmail(access_token, raw_mime)
 
 

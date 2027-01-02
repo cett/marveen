@@ -22,6 +22,8 @@ import { AGENTS_BASE_DIR, listAgentNames } from './agent-config.js'
 import { safeJoin } from './sanitize.js'
 import { SCHEDULED_TASKS_DIR } from './scheduled-tasks-io.js'
 import { getBindings, getAllSecretAcls, partitionTargetsByAcl } from './vault-bindings.js'
+import { vaultKeyOpens } from './vault.js'
+import { isDoneNoticeRecipientId } from './vault-reserved.js'
 import { backfillEmbeddings, listLiveSkills, seedSkillIfAbsent, listAutonomyCategories, upsertAutonomyCategory, type AutonomyCategoryRow, listModelProfileMap, upsertModelProfileMapEntry, type ModelProfileMapRow, listEgressAllowlistRows, mergeEgressAllowlistEntries, type EgressAllowlistRow, listAgentSettingsByKey, setAgentSetting } from '../db.js'
 import { getDesiredAgents, setDesiredAgents } from './agent-desired-state.js'
 import { readModelFallbackFieldsRaw, writeModelFallbackFieldsRaw } from './model-fallback-store.js'
@@ -957,10 +959,13 @@ async function exportVault(): Promise<VaultExport | null> {
   // Raw export: the entire FleetJson will be encrypted, so vault data is safe as plaintext here.
   const vaultKey = readFileSync(vaultKeyPath, 'utf-8').trim()
   const vaultStore = safeReadJson(vaultPath)
-  const entries = (vaultStore.entries as Record<string, unknown>[]) ?? []
+  // The done-notice recipient never leaves this install (vault-reserved.ts): an export opens under the exporter's
+  // own password, so with the entry in it any admin token could read the address.
+  const entries = ((vaultStore.entries as Record<string, unknown>[]) ?? []).filter(e => !isDoneNoticeRecipientId(e.id))
   // DB-backed (vault_bindings, migration 0062, #985 group 7/8), not the
   // retired store/vault-bindings.json.
-  const bindings = (await listVaultBindings('default')) as unknown as Record<string, unknown>[]
+  const bindings = ((await listVaultBindings('default')) as unknown as Record<string, unknown>[])
+    .filter(b => !isDoneNoticeRecipientId(b.vaultSecretId))
 
   // Channel .env (bot tokens) are intentionally NOT exported -- see re-pair model comment in VaultExport.
   return { vaultKey, entries, bindings }
@@ -1619,12 +1624,33 @@ async function skillSqlSeeds(fleet: FleetJson): Promise<SkillSeed[]> {
   return seeds
 }
 
+// The done-notice recipient is never taken from a bundle, whoever applies it (vault-reserved.ts): it is saved on the
+// Vault page by a signed-in admin. The entry this install already holds stays when the incoming key opens it; with
+// another key it cannot be carried over, the notifier goes off and the report says so.
+function vaultEntriesToStage(vault: VaultExport, warnings: string[]): Record<string, unknown>[] {
+  const incoming = Array.isArray(vault.entries) ? vault.entries : []
+  const entries = incoming.filter(e => !isDoneNoticeRecipientId(e?.id))
+  if (entries.length !== incoming.length) {
+    warnings.push('vault: a kész-értesítő címzettje nem importálható, a forrás fájlban lévő bejegyzés kimaradt.')
+  }
+  const local = safeReadJson(join(STORE_DIR, 'vault.json')).entries
+  const kept = (Array.isArray(local) ? local as Record<string, unknown>[] : [])
+    .find(e => isDoneNoticeRecipientId(e?.id) && (e.tenant_id ?? 'default') === 'default')
+  if (kept) {
+    // Last on purpose: the vault checks a key against the first entry.
+    if (vaultKeyOpens(vault.vaultKey, String(kept.encrypted))) entries.push(kept)
+    else warnings.push('vault: a kész-értesítő címzettje az importált kulccsal nem olvasható, ezért kikerült. Mentsd újra a Vault oldalon.')
+  }
+  return entries
+}
+
 // Phase 1 of the vault: stage the two files (mode 0600 from the first byte). The caller renames them in the vault step.
-function stageVaultFiles(vault: VaultExport, tracker: WriteTracker): WriteEntry[] {
+function stageVaultFiles(vault: VaultExport, tracker: WriteTracker, warnings: string[]): WriteEntry[] {
+  const entries = vaultEntriesToStage(vault, warnings)
   // vault.vaultKey is plaintext -- the caller already decrypted the whole JSON with the user password
   return [
     stagedWrite(join(STORE_DIR, '.vault-key'), vault.vaultKey, tracker, { mode: 0o600 }),
-    stagedWrite(join(STORE_DIR, 'vault.json'), JSON.stringify({ entries: vault.entries }, null, 2), tracker, { mode: 0o600 }),
+    stagedWrite(join(STORE_DIR, 'vault.json'), JSON.stringify({ entries }, null, 2), tracker, { mode: 0o600 }),
   ]
   // Channel .env (bot tokens) are intentionally NOT imported -- target must re-pair channels manually.
 }
@@ -1659,6 +1685,8 @@ async function importVaultSection(vault: VaultExport, stagedFiles: readonly Writ
   for (const raw of rawBindings) {
     const b = raw as Record<string, unknown>
     if (typeof b?.vaultSecretId !== 'string' || !b.vaultSecretId) { invalidCount++; continue }
+    // The done-notice recipient is never bound (vault-reserved.ts).
+    if (isDoneNoticeRecipientId(b.vaultSecretId)) { invalidCount++; continue }
     if (typeof b?.envVar !== 'string' || !b.envVar) { invalidCount++; continue }
     const targets = Array.isArray(b.targets)
       ? (b.targets as unknown[]).filter(
@@ -2052,7 +2080,7 @@ async function runImportFleet(
 
     // 5. Vault files (staged like the rest; renamed in the vault step after the commit)
     if (fleet.vault) {
-      vaultFiles = stageVaultFiles(fleet.vault, tracker)
+      vaultFiles = stageVaultFiles(fleet.vault, tracker, applyWarnings)
     }
 
     // Phase 2: ONE transaction holds every database write of the import -- the settings, the skill rows and the

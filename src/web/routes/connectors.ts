@@ -15,7 +15,12 @@ import { getMcpListCache, refreshMcpListCache, purgeFromMcpListCache } from '../
 import { readBody, json, parseJsonObject } from '../http-helpers.js'
 import { shellEscape } from '../sanitize.js'
 import { getExternalProjectPaths, addExternalProjectPath, removeExternalProjectPath, getGitHubRepos, installGitHubRepo, removeGitHubRepo, updateGitHubRepo, detectRequiredEnvVars } from '../dashboard-settings.js'
-import { listSecrets, setSecret, getSecret, deleteSecret, findSecretTenant } from '../vault.js'
+import { listSecrets, setSecret, getSecret, deleteSecret, findSecretTenant, setDoneNoticeRecipient, deleteDoneNoticeRecipient } from '../vault.js'
+import { isDoneNoticeRecipientId, isPlainAddress } from '../vault-reserved.js'
+import { rememberDoneNoticeRecipient, forgetDoneNoticeRecipient } from '../done-notice-recipient-watch.js'
+import { denyUnlessHumanSessionAlways, denyUnlessHumanOnlyEnforced } from '../session-only-guard.js'
+import { humanSessionOf } from '../approval-human-only.js'
+import { writeAdminAuditLog } from '../../db.js'
 import { logVaultRead, isSshPrivateKeyId, principalOf } from '../vault-acl.js'
 import {
   getBindings, addBinding, removeBinding, removeBindingsForSecret, removeSecretAcl,
@@ -706,6 +711,21 @@ export async function tryHandleConnectors(ctx: RouteContext): Promise<boolean> {
     return ownerTenantId
   }
 
+  /** The guard of every change of the done-notice recipient (vault-reserved.ts): a person logged in as a global
+   *  admin, and only while APPROVAL_HUMAN_ONLY_ENFORCE is on (with it off a token can create that login). */
+  async function denyRecipientChange(action: string): Promise<boolean> {
+    return await denyUnlessHumanOnlyEnforced(ctx, action,
+      'The done-notice recipient can only be changed while APPROVAL_HUMAN_ONLY_ENFORCE is on')
+      || await denyUnlessHumanSessionAlways(ctx, action,
+        'The done-notice recipient is changed by a person logged in to the dashboard as a global admin')
+  }
+
+  /** The journal row of an accepted change. Names the person and the action, never the address. */
+  async function auditRecipientChange(action: string): Promise<void> {
+    const user = (await humanSessionOf(req))?.user ?? 'unknown'
+    await writeAdminAuditLog(user, action, 'vault.done_notice_recipient', {}, { actorIsSessionUser: true })
+  }
+
   if (path === '/api/vault' && method === 'GET') {
     // ssh-key-* entries are managed exclusively via the SSH key pool
     // (/api/vault/ssh-keys) and must not appear as generic secret cards too.
@@ -723,6 +743,20 @@ export async function tryHandleConnectors(ctx: RouteContext): Promise<boolean> {
     const body = await readBody(req)
     const { id, label, value, tenant_id } = JSON.parse(body.toString()) as { id: string, label: string, value: string, tenant_id?: string }
     if (!id?.trim() || !value) { json(res, { error: 'required', hint: 'id and value required' }, 400); return true }
+    if (isDoneNoticeRecipientId(id)) {
+      if (await denyRecipientChange('vault.done_notice_recipient.set')) return true
+      const address = typeof value === 'string' ? value.trim() : ''
+      if (!isPlainAddress(address)) {
+        json(res, { error: 'invalid_value', field: 'value', hint: 'Exactly one plain email address' }, 400)
+        return true
+      }
+      // Always the default tenant: the sender reads that one entry, and it is never bound or synced.
+      setDoneNoticeRecipient(address)
+      await rememberDoneNoticeRecipient(address)
+      await auditRecipientChange('vault.done_notice_recipient.set')
+      json(res, { ok: true, synced: 0 })
+      return true
+    }
     // Admin may target any tenant (explicit body field, else whatever the
     // selector is scoped to, else 'default'); a scoped caller always writes
     // to their own tenant -- a client-supplied tenant_id is ignored so a
@@ -760,6 +794,10 @@ export async function tryHandleConnectors(ctx: RouteContext): Promise<boolean> {
       json(res, { error: 'forbidden', hint: 'SSH private keys are not served by this route' }, 403)
       return true
     }
+    if (isDoneNoticeRecipientId(id)) {
+      json(res, { error: 'forbidden', hint: 'The done-notice recipient is not served by this route' }, 403)
+      return true
+    }
     const ownerTenantId = resolveVaultAccess(id)
     if (ownerTenantId === null) return true
     const val = getSecret(id, ownerTenantId)
@@ -769,9 +807,17 @@ export async function tryHandleConnectors(ctx: RouteContext): Promise<boolean> {
 
   if (vaultMatch && !isVaultSubroute && method === 'DELETE') {
     const id = decodeURIComponent(vaultMatch[1])
+    const reserved = isDoneNoticeRecipientId(id)
+    if (reserved && await denyRecipientChange('vault.done_notice_recipient.delete')) return true
     const ownerTenantId = resolveVaultAccess(id)
     if (ownerTenantId === null) return true
-    deleteSecret(id, ownerTenantId)
+    if (reserved) {
+      deleteDoneNoticeRecipient(ownerTenantId)
+      if (ownerTenantId === 'default') await forgetDoneNoticeRecipient()
+      await auditRecipientChange('vault.done_notice_recipient.delete')
+    } else {
+      deleteSecret(id, ownerTenantId)
+    }
     // The bindings and the grantee list are both kept under the 'default' tenant, and a secret id is
     // unique only per tenant: deleting another tenant's secret of the same id must touch neither the
     // default tenant's bindings (and the env references written into MCP files) nor its restriction
@@ -795,6 +841,10 @@ export async function tryHandleConnectors(ctx: RouteContext): Promise<boolean> {
     const id = decodeURIComponent(aclMatch[1])
     if (isSshPrivateKeyId(id)) {
       json(res, { error: 'invalid_value', field: 'id', hint: 'SSH private keys are not bound, so they have no allowlist' }, 400)
+      return true
+    }
+    if (isDoneNoticeRecipientId(id)) {
+      json(res, { error: 'invalid_value', field: 'id', hint: 'The done-notice recipient is not bound, so it has no allowlist' }, 400)
       return true
     }
     const ownerTenantId = resolveVaultAccess(id)
@@ -847,6 +897,12 @@ export async function tryHandleConnectors(ctx: RouteContext): Promise<boolean> {
       const { kind, principal } = principalOf(ctx.auth)
       logger.warn({ event: 'vault-binding-refused', vaultSecretId: data.vaultSecretId, kind, principal, via: 'env' }, 'vault: SSH private key binding refused')
       json(res, { error: 'invalid_value', hint: 'SSH private keys cannot be bound to an env var or a header' }, 400)
+      return true
+    }
+    if (isDoneNoticeRecipientId(data.vaultSecretId)) {
+      const { kind, principal } = principalOf(ctx.auth)
+      logger.warn({ event: 'vault-binding-refused', vaultSecretId: data.vaultSecretId, kind, principal, via: 'env' }, 'vault: done-notice recipient binding refused')
+      json(res, { error: 'invalid_value', hint: 'The done-notice recipient cannot be bound to an env var or a header' }, 400)
       return true
     }
 
@@ -960,6 +1016,10 @@ export async function tryHandleConnectors(ctx: RouteContext): Promise<boolean> {
     let bound = 0
     const errors: string[] = []
     for (const imp of importRequests) {
+      if (isDoneNoticeRecipientId(imp.vaultId)) {
+        errors.push(`${imp.vaultId} is reserved: it is saved on the Vault page by a signed-in admin, not imported`)
+        continue
+      }
       let value: string | null = null
       for (const target of imp.targets) {
         try {
