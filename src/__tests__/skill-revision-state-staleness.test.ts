@@ -30,6 +30,10 @@ async function proposeModify(id: string): Promise<number> {
 
 const activatedCount = async (id: string): Promise<number> => (await listSkillRevisions(id)).length
 
+/** The row of one revision as the decision and the close leave it (status, the decider, the reason, the proposed text). */
+const revisionRow = (id: number) => dbx.get<{ status: string; decision_ref: string | null; decided_by: string | null; content: string }>(
+  'SELECT status, decision_ref, decided_by, content FROM skill_revisions WHERE id = ?', id)
+
 describe('prev_state_sha256: what a proposal records', () => {
   it('a modify proposal records the hash of the live text, description and file set at proposal time', async () => {
     await liveSkill('agent/a/rec')
@@ -76,7 +80,7 @@ describe('hashSkillState', () => {
 })
 
 describe('activate refuses a proposal whose live state moved (stale_proposal)', () => {
-  it('a description-only direct write after the proposal: refused, the direct write survives', async () => {
+  it('a description-only write after the proposal closes it (superseded, text kept): activation says not_pending', async () => {
     await liveSkill('agent/a/desc')
     const id = await proposeModify('agent/a/desc')
     // a pending proposal of another skill must not show up in this skill's list
@@ -84,14 +88,27 @@ describe('activate refuses a proposal whose live state moved (stale_proposal)', 
     await proposeModify('agent/b/other')
     const before = await activatedCount('agent/a/desc')
     expect((await updateSkill('agent/a/desc', { description: 'edited directly' }, SYSTEM, {})).outcome).toBe('updated')
-    // the premise of the whole item: this edit writes NO revision, so the trail cannot see it
+    // this edit writes NO activated revision, so the trail cannot see it ...
     expect(await activatedCount('agent/a/desc')).toBe(before)
-
-    expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'stale_proposal' })
+    // ... but the live write closed the proposal it outran, in the same transaction
+    expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'not_pending' })
+    expect(await revisionRow(id)).toMatchObject({ status: 'expired', decision_ref: 'superseded:state_moved', decided_by: null })
+    expect((await revisionRow(id))?.content).toBe(PRIVILEGED)
     const skill = await getSkill('agent/a/desc')
     expect(skill?.description).toBe('edited directly')
     expect(skill?.content).toBe(PLAIN)
-    expect(await listPendingRevisions('agent/a/desc')).toHaveLength(1)
+    expect(await listPendingRevisions('agent/a/desc')).toHaveLength(0)
+  })
+
+  it('a change that bypasses the trail (a direct SQL write) is still refused at activation, and listed as stale', async () => {
+    await liveSkill('agent/a/raw')
+    const id = await proposeModify('agent/a/raw')
+    await dbx.run("UPDATE skills SET description = 'edited behind the trail' WHERE id = 'agent/a/raw'")
+    expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'stale_proposal' })
+    const listed = (await listPendingRevisions('agent/a/raw'))[0]
+    expect(listed).toMatchObject({ id, stale: true, stale_reason: 'state_moved' })
+    // reading the list writes nothing: the proposal is still pending
+    expect(await revisionRow(id)).toMatchObject({ status: 'pending', decision_ref: null })
   })
 
   it('a companion file put after the proposal: refused, the file survives', async () => {
@@ -99,10 +116,12 @@ describe('activate refuses a proposal whose live state moved (stale_proposal)', 
     const id = await proposeModify('agent/a/put')
     expect((await putSkillFile('agent/a/put', 'references/late.txt', Buffer.from('late'), 0o644, SYSTEM)).outcome).not.toBe('pending')
 
-    expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'stale_proposal' })
+    // the file write closed the proposal it outran: it is no longer a decision anyone can make
+    expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'not_pending' })
+    expect(await revisionRow(id)).toMatchObject({ status: 'expired', decision_ref: 'superseded:state_moved' })
     expect((await getSkillFile('agent/a/put', 'references/late.txt'))?.content.toString()).toBe('late')
     expect((await getSkill('agent/a/put'))?.content).toBe(PLAIN)
-    expect(await listPendingRevisions('agent/a/put')).toHaveLength(1)
+    expect(await listPendingRevisions('agent/a/put')).toHaveLength(0)
   })
 
   it('a companion file delete after the proposal: refused, the file stays deleted and the text is untouched', async () => {
@@ -111,7 +130,8 @@ describe('activate refuses a proposal whose live state moved (stale_proposal)', 
     const id = await proposeModify('agent/a/del')
     expect(await deleteSkillFile('agent/a/del', 'references/gone.txt', SYSTEM)).toBe(true)
 
-    expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'stale_proposal' })
+    expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'not_pending' })
+    expect(await revisionRow(id)).toMatchObject({ status: 'expired', decision_ref: 'superseded:state_moved' })
     expect(await getSkillFile('agent/a/del', 'references/gone.txt')).toBeUndefined()
     expect((await getSkill('agent/a/del'))?.content).toBe(PLAIN)
   })
@@ -122,14 +142,15 @@ describe('activate refuses a proposal whose live state moved (stale_proposal)', 
     const id = await proposeModify('agent/a/mode')
     // the stored mode is 0o644 or 0o755 only (sanitizeSkillFileMode), so an executable bit is the mode change
     await putSkillFile('agent/a/mode', 'references/m.txt', Buffer.from('x'), 0o755, SYSTEM)
-    expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'stale_proposal' })
+    expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'not_pending' })
   })
 
-  it('a newer text landed first (the case that was already covered) is still refused', async () => {
+  it('a newer text landed first is refused: the proposal is closed as superseded', async () => {
     await liveSkill('agent/a/text')
     const first = await proposeModify('agent/a/text')
     expect((await updateSkill('agent/a/text', { content: PLAIN.replace('body', 'body v2') }, SYSTEM, {})).outcome).toBe('updated')
-    expect(await decideSkillRevision(first, 'activate', REVIEWER)).toEqual({ outcome: 'stale_proposal' })
+    expect(await decideSkillRevision(first, 'activate', REVIEWER)).toEqual({ outcome: 'not_pending' })
+    expect(await revisionRow(first)).toMatchObject({ status: 'expired', decision_ref: 'superseded:state_moved' })
     expect((await getSkill('agent/a/text'))?.content).toBe(PLAIN.replace('body', 'body v2'))
   })
 })
@@ -180,11 +201,12 @@ describe('a pending row without prev_state_sha256 keeps the old text-only compar
     expect((await decideSkillRevision(id, 'activate', REVIEWER)).outcome).toBe('activated')
   })
 
-  it('a newer text landed first: stale_proposal', async () => {
+  it('a newer text landed first: the legacy row is closed as text_moved, not activated', async () => {
     await liveSkill('agent/a/legacy-stale')
     const id = await legacyPending('agent/a/legacy-stale')
     expect((await updateSkill('agent/a/legacy-stale', { content: PLAIN.replace('body', 'body v2') }, SYSTEM, {})).outcome).toBe('updated')
-    expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'stale_proposal' })
+    expect(await decideSkillRevision(id, 'activate', REVIEWER)).toEqual({ outcome: 'not_pending' })
+    expect(await revisionRow(id)).toMatchObject({ status: 'expired', decision_ref: 'superseded:text_moved' })
   })
 
   it('a description-only edit is NOT stale for such a row: it is not stranded, and says so', async () => {

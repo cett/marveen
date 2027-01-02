@@ -296,8 +296,9 @@ describe('a pending revision does not disturb the trail of the live state', () =
     await updateSkill('global/demo-a', { content: '# three\n' }, SYS)
     const last = (await revs('global/demo-a')).at(-1)!
     expect(last).toMatchObject({ action: 'modify', status: 'activated', prev_sha256: sha256Hex('# one\n') })
-    // The read API shows both states.
-    expect((await listSkillRevisions('global/demo-a')).map((r) => r.status)).toEqual(['activated', 'pending', 'activated'])
+    // The read API shows the states: the pending proposal was built on '# one' and the live write to '# three' outran it,
+    // so that write closed it (expired, superseded) in the same transaction.
+    expect((await listSkillRevisions('global/demo-a')).map((r) => r.status)).toEqual(['activated', 'expired', 'activated'])
   })
 
   it('the same proposal twice is one revision; another text is a second one', async () => {

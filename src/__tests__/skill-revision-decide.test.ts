@@ -138,9 +138,11 @@ describe('decideSkillRevision', () => {
   it('F1: a skill revoked after a modify was proposed stays disabled -- activate is refused, not resurrected', async () => {
     const id = await pendingModify('agent/a/revoked')
     expect((await revokeSkill('agent/a/revoked', { kind: 'human', id: 'admin-1' }, 'security issue')).outcome).toBe('revoked')
+    // the revoke closed the proposal in its own transaction, so the decision finds it no longer pending
     const result = await decideSkillRevision(id, 'activate', { kind: 'human', id: 'admin-2' })
-    expect(result).toEqual({ outcome: 'skill_not_decidable' })
+    expect(result).toEqual({ outcome: 'not_pending' })
     expect((await getSkill('agent/a/revoked'))?.status).toBe('disabled')
+    expect(await dbx.get('SELECT status, decision_ref FROM skill_revisions WHERE id = ?', id)).toEqual({ status: 'expired', decision_ref: 'superseded:skill_not_live' })
   })
 
   it('F1: a skill deleted after a create was proposed is not phantom-activated', async () => {
@@ -161,9 +163,10 @@ describe('decideSkillRevision', () => {
     if (second.outcome !== 'pending') throw new Error('expected pending')
     // decide the SECOND one first -- it lands fine, its prev_sha256 still matches the live PLAIN text
     expect((await decideSkillRevision(second.revision.id, 'activate', { kind: 'human', id: 'reviewer' })).outcome).toBe('activated')
-    // the FIRST one is now stale: its prev_sha256 was PLAIN's hash, but the live text has moved past that
+    // the FIRST one is now stale: the activation of the second closed it in the same transaction, so it is not pending any more
     const result = await decideSkillRevision(first.revision.id, 'activate', { kind: 'human', id: 'reviewer' })
-    expect(result).toEqual({ outcome: 'stale_proposal' })
+    expect(result).toEqual({ outcome: 'not_pending' })
+    expect(await dbx.get('SELECT status, decision_ref FROM skill_revisions WHERE id = ?', first.revision.id)).toEqual({ status: 'expired', decision_ref: 'superseded:state_moved' })
     // The row lock (a no-op UPDATE) comes first, the live-state read and the staleness check after it, the real write
     // last (see the comment in decideSkillRevision). A stale refusal still rolls back the status flip of the decision:
     // the newer live text survives and the stale revision stays pending.
@@ -171,7 +174,7 @@ describe('decideSkillRevision', () => {
     // matters between concurrent transactions under READ COMMITTED), and a mutant that drops the lock is not killed here.
     // The read-after-write mistake IS killed (skill-revision-state-staleness.test.ts: the unchanged live state must activate).
     expect((await getSkill('agent/a/stale'))?.content).toBe(PRIVILEGED.replace('body', 'body v2'))
-    expect(await listPendingRevisions('agent/a/stale')).toHaveLength(1)
+    expect(await listPendingRevisions('agent/a/stale')).toHaveLength(0)
   })
 
   it('a proposal whose stored text no longer matches its recorded hash is refused as corrupt and stays pending', async () => {
@@ -344,7 +347,8 @@ describe('POST /api/skills/sql/revisions/:id/decide', () => {
   })
   it('every 409 carries a stable reason next to the hint: skill_not_decidable', async () => {
     const id = await pendingModify('agent/a/reason2')
-    expect((await revokeSkill('agent/a/reason2', { kind: 'human', id: 'admin-1' }, 'withdrawn')).outcome).toBe('revoked')
+    // a status change that bypasses the trail (a revoke would close the proposal first, see the close in revokeSkill)
+    await dbx.run("UPDATE skills SET status = 'disabled' WHERE id = 'agent/a/reason2'")
     const out = await call('POST', `/api/skills/sql/revisions/${id}/decide`, { decision: 'activate' }, SESSION)
     expect(out.status).toBe(409)
     expect(out.body).toMatchObject({ error: 'status_conflict', reason: 'skill_not_decidable' })
@@ -352,9 +356,9 @@ describe('POST /api/skills/sql/revisions/:id/decide', () => {
   it('every 409 carries a stable reason next to the hint: stale_proposal', async () => {
     await createSkill({ id: 'agent/a/reason3', name: 'x', content: PLAIN, tenant_id: 'fleet' }, SYSTEM, {})
     const first = await updateSkill('agent/a/reason3', { content: PRIVILEGED }, SYSTEM, {}, { gatePrivilege: true })
-    const second = await updateSkill('agent/a/reason3', { content: PRIVILEGED.replace('body', 'body v2') }, SYSTEM, {}, { gatePrivilege: true })
-    if (first.outcome !== 'pending' || second.outcome !== 'pending') throw new Error('expected pending')
-    expect((await call('POST', `/api/skills/sql/revisions/${second.revision.id}/decide`, { decision: 'activate' }, SESSION)).status).toBe(200)
+    if (first.outcome !== 'pending') throw new Error('expected pending')
+    // the live description moves behind the trail's back: no write closes the proposal, so activation finds it stale
+    await dbx.run("UPDATE skills SET description = 'moved behind the trail' WHERE id = 'agent/a/reason3'")
     const out = await call('POST', `/api/skills/sql/revisions/${first.revision.id}/decide`, { decision: 'activate' }, SESSION)
     expect(out.status).toBe(409)
     expect(out.body).toMatchObject({ error: 'status_conflict', reason: 'stale_proposal' })
@@ -454,7 +458,8 @@ describe('decideSkillRevision: the files an activation drops are handed back for
 
   it('a refused activation (revoked skill) leaves the files in the DB and reports none to remove', async () => {
     const id = await pendingModifyWithFiles('agent/a/drop6', { 'a.sh': 'A' }, {})
-    await revokeSkill('agent/a/drop6', { kind: 'human', id: 'admin-1' }, 'x')
+    // the status change bypasses the trail (a revoke would close the proposal, and the decision would say not_pending)
+    await dbx.run("UPDATE skills SET status = 'disabled' WHERE id = 'agent/a/drop6'")
     const result = await decideSkillRevision(id, 'activate', { kind: 'human', id: 'admin-2' })
     expect(result).toEqual({ outcome: 'skill_not_decidable' })
     expect(await getSkillFile('agent/a/drop6', 'a.sh')).toBeDefined()

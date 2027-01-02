@@ -147,7 +147,8 @@ describe('GET /api/v1/skills/sql/:id/revisions', () => {
     expect(res.body.revisions.map((r: any) => [r.seq, r.action, r.has_scripts, r.author_kind, r.author_id])).toEqual([
       [1, 'create', false, 'human', 'user-a'], [2, 'modify', true, 'human', 'user-a'], [3, 'modify', false, 'human', 'user-a'],
     ])
-    expect([res.body.revisions[1].status, res.body.revisions[1].touches_privilege]).toEqual(['pending', true])
+    // seq 3 (a live write) outran the pending seq 2, so that write closed it: expired, superseded, the text kept
+    expect([res.body.revisions[1].status, res.body.revisions[1].touches_privilege]).toEqual(['expired', true])
     const first = res.body.revisions[0]
     expect(first.content_sha256).toMatch(/^[0-9a-f]{64}$/)
     expect(res.body.revisions[2].prev_sha256).toBe(res.body.revisions[1].content_sha256)
