@@ -576,6 +576,23 @@ kill "$OTHER" 2>/dev/null || true
 rm -rf "$BK/window/driver/lock"
 drv "$(input_of SUPW)" back; cell "back: runs again once the lock is gone" 0
 
+# three restores of back that only show when something moved: develop during the window, a reference database left by an
+# interrupted step 7, and a plist that the window-files restore (a stub here) does not put back
+reset_cell
+drv "$(input_of SUPW igen)" check
+drv "$(input_of SUPW OWN APP cutover rendben)" cutover; cell "moved-state cell: the cutover completes" 0
+MOVED="$($GIT -C "$LIVE" commit-tree "$C0^{tree}" -p "$C0" -m "develop moved")"
+git -C "$LIVE" branch -q -f develop "$MOVED"
+echo fleet_ref >> "$ST/dbs"
+UNIT_PLIST="$(ls "$HT/Library/LaunchAgents/"com.fixture.*.plist | head -1)"
+cp "$UNIT_PLIST" "$ROOT/plist.before"; echo "changed by the cutover" > "$UNIT_PLIST"
+drv "$(input_of SUPW)" back; cell "back with a moved develop, a leftover fleet_ref and a changed plist" 0
+check "back: HEAD is the old SHA although develop moved" "$([ "$(git -C "$LIVE" rev-parse HEAD)" = "$C0" ] && echo yes || echo no)"
+check "back: develop itself is not moved back" "$([ "$(git -C "$LIVE" rev-parse develop)" = "$MOVED" ] && echo yes || echo no)"
+check "back: a leftover fleet_ref is dropped" "$(grep -qx fleet_ref "$ST/dbs" && echo no || echo yes)"
+check "back: the plist has its pre-cutover content" "$(cmp -s "$UNIT_PLIST" "$ROOT/plist.before" && echo yes || echo no)"
+cp "$ROOT/plist.before" "$UNIT_PLIST"
+
 # contract: the strings the driver expects are the strings the real scripts print
 check "contract: window-units.sh prints OK window-units stop and start" "$(grep -q 'WIN_NAME="window-units.sh"' "$DIR/cutover/window-units.sh" && grep -q 'win_ok "window-units stop"' "$DIR/cutover/window-units.sh" && grep -q 'win_ok "window-units start"' "$DIR/cutover/window-units.sh" && echo yes || echo no)"
 check "contract: window-backup.sh prints OK window-backup record and backup" "$(grep -q 'WIN_NAME="window-backup.sh"' "$DIR/cutover/window-backup.sh" && grep -q 'win_ok "window-backup record"' "$DIR/cutover/window-backup.sh" && grep -q 'win_ok "window-backup backup"' "$DIR/cutover/window-backup.sh" && echo yes || echo no)"
