@@ -1,13 +1,13 @@
 -- PostgreSQL baseline of the Fleetward schema, for NEW installs (one file in place of 0001..0015).
 --
 -- Generated from the former 15-file chain: pg_dump --schema-only of a fully provisioned database with the chain applied,
--- the names renamed by the declared map (scripts/pg-catalog-compare/rename-map.json), then hand-cleaned:
+-- the product names renamed, then hand-cleaned:
 --   - the extensions (vector, unaccent) removed: provisioning step 3 creates them, the baseline does not;
 --   - pg_dump noise removed (\restrict lines, SET statements, the search_path reset);
 --   - the grants and default privileges of the backup role removed: provisioning gives them, not the baseline;
 --   - DEFAULT 'marveen' removed from memories.agent_id and idea_box.source (the writer names the agent explicitly);
---   - two private egress rows of the former seed are not carried over (declared as removed in the map).
--- The seed block is the chain's own INSERTs (they are the only seed), text renamed through the same map.
+--   - the egress allowlist seeds the GitHub hosts only, the operator adds the rest.
+-- The seed block is the only seed of a new install.
 -- Existing installs do not run this file: they keep the old chain (see the cutover notes in docs/pg-provisioning.md).
 
 --
