@@ -7,9 +7,10 @@
 // This module only records. Nothing reads the trail to decide anything (no status, no approval, no filter): a skill
 // write behaves exactly as before and the trail is the addition.
 import { createHash } from 'node:crypto'
-import { dbx, type SqlOps } from './facade.js'
+import { dbx, afterOutermostCommit, type SqlOps } from './facade.js'
 import { runAs } from './context.js'
 import { writeAgentAuditLog } from './audit.js'
+import { createAgentMessage } from './agents.js'
 import { logger } from '../logger.js'
 import { forUpdate } from './dialect.js'
 import { assertSkillContentAcceptable } from '../skill-files.js'
@@ -134,6 +135,97 @@ export function hashSkillState(content: string, description: string, files: read
   return sha256Hex(`${sha256Hex(content)}\0${description}\0${hashFileSet(files) ?? ''}`)
 }
 
+/**
+ * Why a pending proposal no longer fits the live skill, or null when it still fits. The one staleness condition behind the
+ * activation refusal, the pending list and the automatic close (closeStaleProposals):
+ *  - 'state_moved': the live text, description or companion files differ from the state the proposal was built on,
+ *  - 'skill_not_live': the skill is revoked (disabled), deleted, or not live any more,
+ *  - 'text_moved': a proposal recorded before the state hash existed (migration 0095): the SKILL.md text differs from
+ *    the latest activated revision.
+ * A 'create' proposal waits for its placeholder: it is stale unless the skill is still 'pending_review'. A 'modify' of a
+ * skill still waiting for its own review is not stale (activation refuses it as not decidable until the skill is live).
+ */
+export type StaleReason = 'state_moved' | 'skill_not_live' | 'text_moved'
+
+export interface LiveSkillFacts {
+  status: string
+  content: string
+  description: string
+}
+
+export function staleReason(
+  rev: { action: SkillRevisionAction; prev_state_sha256: string | null; prev_sha256: string | null },
+  live: LiveSkillFacts | undefined,
+  files: readonly FileFacts[],
+  latestActivatedSha: string | null,
+): StaleReason | null {
+  if (rev.action === 'create') return live?.status === 'pending_review' ? null : 'skill_not_live'
+  if (live === undefined) return 'skill_not_live'
+  if (live.status === 'pending_review') return null
+  if (live.status !== 'live') return 'skill_not_live'
+  if (rev.prev_state_sha256 !== null) {
+    return hashSkillState(live.content, live.description, files) === rev.prev_state_sha256 ? null : 'state_moved'
+  }
+  // The one NULL path (see the activation in decideSkillRevision): compare the text with the latest activated revision.
+  return rev.prev_sha256 !== null && latestActivatedSha === rev.prev_sha256 ? null : 'text_moved'
+}
+
+/** The SKILL.md hash of the latest activated revision other than `excludeId` (the legacy staleness comparison). */
+async function latestActivatedSha(db: SqlOps, skillId: string, excludeId: number): Promise<string | null> {
+  const row = await db.get<{ content_sha256: string | null }>(
+    "SELECT content_sha256 FROM skill_revisions WHERE skill_id = ? AND status = 'activated' AND id != ? ORDER BY seq DESC LIMIT 1",
+    skillId, excludeId)
+  return row?.content_sha256 ?? null
+}
+
+/**
+ * Closes the pending proposals (modify and create) of a skill that the live state has outrun: status 'expired', decision_ref
+ * 'superseded:<reason>', no decider. The proposed text stays on the row. Each close is audited, and an agent submitter gets
+ * a system notice once the transaction commits (afterOutermostCommit). Call it inside the transaction of the live write, AFTER
+ * the write and under the skill-row lock (writeSkillRevision and the activation take it first), so the close and the write
+ * commit or roll back together. `gone` marks a skill this transaction deletes: every pending modify closes.
+ * Returns the number of proposals closed.
+ */
+export async function closeStaleProposals(tx: SqlOps, skillId: string, opts: { gone?: boolean; now: number }): Promise<number> {
+  const pending = await tx.all<SkillRevisionRow>(
+    "SELECT * FROM skill_revisions WHERE skill_id = ? AND status = 'pending' AND action IN ('modify', 'create') ORDER BY seq", skillId)
+  if (pending.length === 0) return 0
+  const live = await tx.get<LiveSkillFacts & { tenant_id: string }>('SELECT status, content, description, tenant_id FROM skills WHERE id = ?', skillId)
+  const files = await tx.all<FileFacts>('SELECT rel_path, mode, content FROM skill_files WHERE skill_id = ?', skillId)
+  let closed = 0
+  for (const rev of pending) {
+    const reason = opts.gone ? 'skill_not_live' : staleReason(rev, live, files, await latestActivatedSha(tx, skillId, rev.id))
+    if (reason === null) continue
+    const changed = (await tx.run(
+      "UPDATE skill_revisions SET status = 'expired', decided_by = NULL, decided_at = ?, decision_ref = ? WHERE id = ? AND status = 'pending'",
+      opts.now, `superseded:${reason}`, rev.id)).changes
+    // A close that changes no row is a write the database refused without an error (row security): fail the whole live
+    // write rather than leave a stale proposal that still looks like a live one.
+    if (changed !== 1) throw new Error(`skill revision: closing revision ${rev.id} changed ${changed} rows, expected 1`)
+    await writeAgentAuditLog({
+      agent_id: 'system',
+      entity: 'skill',
+      action: 'update',
+      entity_id: skillId,
+      detail: { seq: rev.seq, decision: 'expire', reason },
+      tenant_id: rev.tenant_id,
+    }, tx)
+    // A proposal for a skill that was revoked or deleted is not to be resubmitted: no notice for that case.
+    if (rev.author_kind === 'agent' && rev.submitted_by && reason !== 'skill_not_live') queueSupersededNotice(rev, rev.submitted_by, reason)
+    closed++
+  }
+  return closed
+}
+
+/** The notice to the agent that proposed a change, sent once its transaction has committed. Carries no proposal text. */
+function queueSupersededNotice(rev: SkillRevisionRow, submitter: string, reason: StaleReason): void {
+  const text = `[Rendszer] A(z) ${rev.skill_id} skill élő állapota megváltozott, ezért a ${rev.seq}. számú javaslatod elavult és lezárult (ok: ${reason}). Ha a változtatásra még szükség van, kérjük, küldd újra. A szövege megmaradt a dashboardon.`
+  const queued = afterOutermostCommit(async () => {
+    await createAgentMessage('system', submitter, text, 'skill-stale-proposal', null, rev.tenant_id, null, true)
+  })
+  if (!queued) logger.warn({ skill_id: rev.skill_id, seq: rev.seq }, 'skill revision: no transaction to attach the superseded notice to; not sent')
+}
+
 /** True when any companion file lives under scripts/ or is executable (the part of a skill that can run). */
 export function hasRunnableFiles(files: readonly FileFacts[]): boolean {
   return files.some((f) => f.rel_path.startsWith('scripts/') || (f.mode & 0o111) !== 0)
@@ -165,6 +257,9 @@ export async function writeSkillRevision(tx: SqlOps, opts: WriteSkillRevisionOpt
 
   if (!opts.force && IDEMPOTENT_ACTIONS.has(action) && latest && latest.action !== 'delete'
       && latest.content_sha256 === contentSha && latest.files_sha256 === filesSha) {
+    // Nothing is recorded, but the write may still have moved the live state the trail does not hash (a description-only
+    // edit): the pending proposals it outran are closed all the same.
+    await closeStaleProposals(tx, skill.id, { now: Math.floor(Date.now() / 1000) })
     return null
   }
 
@@ -179,6 +274,10 @@ export async function writeSkillRevision(tx: SqlOps, opts: WriteSkillRevisionOpt
   // The row just written is the skill's highest seq in this transaction (no other writer can interleave on it).
   const row = await tx.get<SkillRevisionRow>('SELECT * FROM skill_revisions WHERE skill_id = ? ORDER BY seq DESC LIMIT 1', skill.id) ?? null
   if (row && row.action !== 'baseline') await auditSkillRevision(tx, row, row.action)
+  // The live write may have outrun pending proposals of this skill: close those (a baseline changes no state).
+  if (row && action !== 'baseline') {
+    await closeStaleProposals(tx, skill.id, { gone: action === 'delete', now: Math.floor(Date.now() / 1000) })
+  }
   return row
 }
 
@@ -352,15 +451,32 @@ export interface PendingRevisionMeta {
   submitted_by: string | null
   source_ref: string | null
   created_at: number
+  /** True when the live skill has moved past this proposal (see staleReason). Computed on read; the list never writes. */
+  stale: boolean
+  stale_reason: StaleReason | null
 }
 
 export async function listPendingRevisions(skillId?: string): Promise<PendingRevisionMeta[]> {
-  const rows = await dbx.all<Omit<PendingRevisionMeta, 'has_scripts' | 'touches_privilege'> & { has_scripts: number; touches_privilege: number }>(`
+  const rows = await dbx.all<Omit<PendingRevisionMeta, 'has_scripts' | 'touches_privilege' | 'stale' | 'stale_reason'> & { has_scripts: number; touches_privilege: number; prev_state_sha256: string | null }>(`
     SELECT id, skill_id, tenant_id, seq, action, content_sha256, prev_sha256, files_sha256, has_scripts, touches_privilege,
-           author_kind, submitted_by, source_ref, created_at
+           prev_state_sha256, author_kind, submitted_by, source_ref, created_at
     FROM skill_revisions WHERE status = 'pending'${skillId === undefined ? '' : ' AND skill_id = ?'} ORDER BY created_at, skill_id, seq`,
     ...(skillId === undefined ? [] : [skillId]))
-  return rows.map((r) => ({ ...r, has_scripts: r.has_scripts === 1, touches_privilege: r.touches_privilege === 1 }))
+  const live = new Map<string, { facts: LiveSkillFacts | undefined; files: FileFacts[] }>()
+  const out: PendingRevisionMeta[] = []
+  for (const r of rows) {
+    let state = live.get(r.skill_id)
+    if (!state) {
+      const facts = await dbx.get<LiveSkillFacts>('SELECT status, content, description FROM skills WHERE id = ?', r.skill_id)
+      const files = await dbx.all<FileFacts>('SELECT rel_path, mode, content FROM skill_files WHERE skill_id = ?', r.skill_id)
+      state = { facts, files }
+      live.set(r.skill_id, state)
+    }
+    const reason = staleReason(r, state.facts, state.files, await latestActivatedSha(dbx, r.skill_id, r.id))
+    const { prev_state_sha256: _prevState, ...meta } = r
+    out.push({ ...meta, has_scripts: r.has_scripts === 1, touches_privilege: r.touches_privilege === 1, stale: reason !== null, stale_reason: reason })
+  }
+  return out
 }
 
 /** The description a SKILL.md frontmatter names, or '' when there is none. Single-line only (no folded blocks): the
@@ -477,6 +593,10 @@ export async function decideSkillRevision(
         return { outcome: 'self_approval_forbidden' as const }
       }
 
+      // The skill-row lock comes BEFORE the CAS on this revision row: the lock order of every live write is the skill row,
+      // then the revision rows. Locking the revision first would let two decisions (or a decision and a live write) wait on
+      // each other: the auto-close (closeStaleProposals) of one waits on this row while this one waits for the skill row.
+      await lockSkillForRevision(tx, revision.skill_id)
       const claimed = (await tx.run(
         `UPDATE skill_revisions SET status = ?, decided_by = ?, decided_at = ?, decision_ref = ? WHERE id = ? AND status = 'pending'`,
         decision === 'activate' ? 'activated' : 'rejected', decider.id, now, decisionRef ?? null, revisionId,
@@ -489,6 +609,8 @@ export async function decideSkillRevision(
           if (skill && skill.status === 'pending_review') {
             await tx.run('DELETE FROM skill_files WHERE skill_id = ?', revision.skill_id)
             await tx.run('DELETE FROM skills WHERE id = ?', revision.skill_id)
+            // The placeholder is gone: every other pending proposal of that skill closes with it.
+            await closeStaleProposals(tx, revision.skill_id, { gone: true, now })
           }
         }
         await writeAgentAuditLog({
@@ -516,8 +638,8 @@ export async function decideSkillRevision(
       if (sha256Hex(revision.content ?? '') !== revision.content_sha256) throw new SkillRevisionCorruptAtActivate()
 
       // ORDER IS DELIBERATE (do not move the staleness read above the lock, and do not move the lock below the real
-      // write). The first statement that touches the skill row is the lock-taking SELECT ... FOR UPDATE below: it takes that row's
-      // write lock before anything is read from it. The live-state read for the staleness check runs AFTER the lock and
+      // write). The skill row is locked first thing in the transaction (lockSkillForRevision, before the CAS above), and the
+      // status-guarded FOR UPDATE below is the CAS of the skill's state. The live-state read for the staleness check runs AFTER the lock and
       // BEFORE the real write (a read after the real write would read this proposal's own values). Two concurrent
       // activations of the same skill serialize on the row: the second one waits for the first to commit and then sees
       // its activation in the staleness read (stale_proposal) instead of reading the old state and overwriting the
@@ -544,8 +666,8 @@ export async function decideSkillRevision(
       // The live state NOW, read under the lock and before the real write: the skill row and the companion files. The
       // files are also what the whole-set replace below drops (the ones whose rel_path is not in the proposed set are
       // handed back so the caller can remove their disk copies, see removedFiles on the result).
-      const live = await tx.get<{ content: string; description: string; tenant_id: string }>(
-        'SELECT content, description, tenant_id FROM skills WHERE id = ?', revision.skill_id)
+      const live = await tx.get<LiveSkillFacts & { tenant_id: string }>(
+        'SELECT status, content, description, tenant_id FROM skills WHERE id = ?', revision.skill_id)
       const before = await tx.all<{ rel_path: string; mode: number; content: Buffer }>(
         'SELECT rel_path, mode, content FROM skill_files WHERE skill_id = ?', revision.skill_id)
 
@@ -555,26 +677,11 @@ export async function decideSkillRevision(
       // companion file put or delete (the whole-set replace below would discard it). So a proposal records the hash of
       // the whole live state (prev_state_sha256, see hashSkillState) and it is compared with the same hash computed
       // from the live tables here, not from the revision trail. A 'create' has no prior state -- nothing to compare.
+      // The one staleness condition (staleReason) is shared with the pending list and the auto-close. The activated row of
+      // THIS revision is excluded from the legacy comparison: the CAS above already flipped it to 'activated'.
       if (revision.action !== 'create') {
-        if (revision.prev_state_sha256 !== null) {
-          if (live === undefined || hashSkillState(live.content, live.description, before) !== revision.prev_state_sha256) {
-            throw new SkillRevisionStaleAtActivate()
-          }
-        } else {
-          // The one NULL path. A proposal recorded before migration 0095 (any pending revision that was waiting when it
-          // ran: a gated write by an agent or the file sync, an import) carries no state hash. It keeps the old
-          // comparison, the SKILL.md text alone against the latest activated revision: not stale on purpose (that would
-          // strand the pending proposal for no safety gain). No new row has a NULL here.
-          // Excludes THIS row: the CAS above already flipped it to 'activated', so without the exclusion it would be
-          // its own "latest activated" -- its content_sha256 is the proposed (new) text, which can never equal its
-          // own prev_sha256 (the old text it was proposed against), so every activation would wrongly read as stale.
-          // A NULL prev_sha256 is not a value to match: a proposal for a live skill is always recorded after the skill's
-          // baseline (submitPendingRevision), so it carries one, and without one nothing can be compared: stale.
-          const latestActivated = await tx.get<{ content_sha256: string | null }>(
-            "SELECT content_sha256 FROM skill_revisions WHERE skill_id = ? AND status = 'activated' AND id != ? ORDER BY seq DESC LIMIT 1",
-            revision.skill_id, revisionId)
-          if (revision.prev_sha256 === null || latestActivated?.content_sha256 !== revision.prev_sha256) throw new SkillRevisionStaleAtActivate()
-        }
+        const reason = staleReason(revision, live, before, await latestActivatedSha(tx, revision.skill_id, revisionId))
+        if (reason !== null) throw new SkillRevisionStaleAtActivate()
       }
 
       const skillChanges = (await tx.run(
@@ -601,6 +708,8 @@ export async function decideSkillRevision(
         detail: { seq: revision.seq, decision: 'activate', content_sha256: revision.content_sha256?.slice(0, 12) ?? null },
         tenant_id: revision.tenant_id,
       }, tx)
+      // The activation changed the live state: the other pending proposals built on the old state are closed in this transaction.
+      await closeStaleProposals(tx, revision.skill_id, { now })
       return { outcome: 'activated' as const, skillId: revision.skill_id, removedFiles, tenantId: skillRow?.tenant_id ?? revision.tenant_id }
     })
   } catch (err) {

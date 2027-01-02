@@ -352,6 +352,8 @@ export async function loadGlobalSkills() {
 let _reviewRevisions = []
 let _reviewCurrentId = null
 let _reviewBusy = false
+// The open proposal has moved past the live skill (the list's `stale` flag): it can only be rejected, never activated.
+let _reviewCurrentStale = false
 // The message of a decision whose activation wrote the database but not the disk copy. The pending-list reload that
 // follows must not wipe it (loadGlobalSkills reloads the list without waiting for it). The next decision clears it.
 let _reviewNotice = ''
@@ -373,7 +375,7 @@ function _setReviewError(el, text) {
 }
 
 function _setSkillReviewButtons(enabled) {
-  document.getElementById('skillReviewApproveBtn').disabled = !enabled
+  document.getElementById('skillReviewApproveBtn').disabled = !enabled || _reviewCurrentStale
   document.getElementById('skillReviewRejectBtn').disabled = !enabled
 }
 
@@ -396,6 +398,17 @@ function _reviewBadge(text) {
   return span
 }
 
+// Literal keys only: the language check reads the key names out of the source.
+const SKILL_STALE_REASON_KEYS = {
+  state_moved: 'skills.review.stale_reason.state_moved',
+  skill_not_live: 'skills.review.stale_reason.skill_not_live',
+  text_moved: 'skills.review.stale_reason.text_moved',
+}
+
+function _reviewStaleBadge(rev) {
+  return _reviewBadge(`${t('skills.review.stale')}: ${t(SKILL_STALE_REASON_KEYS[rev.stale_reason] || 'skills.review.stale')}`)
+}
+
 function buildSkillReviewRow(rev) {
   const row = document.createElement('div')
   row.className = 'skills-review-row'
@@ -411,6 +424,7 @@ function buildSkillReviewRow(rev) {
   if (rev.action === 'create') info.append(_reviewBadge(t('skills.review.new_skill')))
   if (rev.touches_privilege) info.append(_reviewBadge(t('skills.review.privilege')))
   if (rev.has_scripts) info.append(_reviewBadge(t('skills.review.scripts')))
+  if (rev.stale) info.append(_reviewStaleBadge(rev))
   const openBtn = document.createElement('button')
   openBtn.className = 'btn'
   openBtn.dataset.variant = 'secondary'
@@ -460,6 +474,7 @@ function renderSkillReviewMeta(rev) {
   if (rev.action === 'create') meta.append(_reviewBadge(t('skills.review.new_skill')))
   if (rev.touches_privilege) meta.append(_reviewBadge(t('skills.review.privilege')))
   if (rev.has_scripts) meta.append(_reviewBadge(t('skills.review.scripts')))
+  if (rev.stale) meta.append(_reviewStaleBadge(rev))
 }
 
 function _reviewTextBlock(label, text) {
@@ -569,6 +584,7 @@ async function openSkillReview(rev) {
   const diffEl = document.getElementById('skillReviewDiff')
   _setReviewError(errEl, '')
   document.getElementById('skillReviewReason').value = ''
+  _reviewCurrentStale = rev.stale === true
   renderSkillReviewMeta(rev)
   diffEl.textContent = t('skills.review.loading')
   _setSkillReviewButtons(false)
@@ -601,6 +617,7 @@ async function openSkillReview(rev) {
 function closeSkillReview() {
   _closeModal?.(document.getElementById('skillReviewOverlay'))
   _reviewCurrentId = null
+  _reviewCurrentStale = false
 }
 
 async function decideSkillReview(decision) {

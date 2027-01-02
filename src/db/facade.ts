@@ -13,6 +13,7 @@
 //  - a transaction body runs on its own connection (on PostgreSQL, a pooled client) and holds the rows it writes until
 //    it ends: only db calls in it, no LLM / HTTP / file I/O / sleep.
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { logger } from '../logger.js'
 
 export interface RunResult {
@@ -107,6 +108,38 @@ export function dbxBackendEpoch(): number {
   return backendEpoch
 }
 
+// After-commit hooks. A write that must tell someone something only once it is durable (a notice to an agent) registers
+// a hook while it runs inside a `dbx.tx` body; the outermost `dbx.tx` runs the hooks after its COMMIT and drops them when
+// it rolls back. A hook that throws is logged and does not undo the write it followed: the notice is best effort.
+interface CommitScope { hooks: Array<() => Promise<void>> }
+const commitScope = new AsyncLocalStorage<CommitScope>()
+
+/**
+ * Registers `hook` to run after the outermost `dbx.tx` around the caller commits. Returns false when the caller is not
+ * inside a `dbx.tx` body: nothing is registered then, and the caller decides what a missed notice means.
+ */
+export function afterOutermostCommit(hook: () => Promise<void>): boolean {
+  const scope = commitScope.getStore()
+  if (!scope) return false
+  scope.hooks.push(hook)
+  return true
+}
+
+async function txWithCommitHooks<T>(fn: (tx: Tx) => Promise<T>, opts?: TxOptions): Promise<T> {
+  // Nested in an enclosing dbx.tx: that transaction's commit runs the hooks, not this one.
+  if (commitScope.getStore()) return backend.tx(fn, opts)
+  const scope: CommitScope = { hooks: [] }
+  const result = await commitScope.run(scope, () => backend.tx(fn, opts))
+  for (const hook of scope.hooks) {
+    try {
+      await hook()
+    } catch (err) {
+      logger.warn({ err }, 'db: an after-commit hook failed; the committed write stands')
+    }
+  }
+  return result
+}
+
 // A thin delegate: the backend is looked up on EVERY call, so a module that imported `dbx` before a switch talks to the
 // current backend.
 export const dbx: Dbx = {
@@ -114,5 +147,5 @@ export const dbx: Dbx = {
   all: <T = unknown>(sql: string, ...params: unknown[]) => backend.all<T>(sql, ...params),
   run: (sql: string, ...params: unknown[]) => backend.run(sql, ...params),
   exec: (sql: string) => backend.exec(sql),
-  tx: <T>(fn: (tx: Tx) => Promise<T>, opts?: TxOptions) => backend.tx(fn, opts),
+  tx: <T>(fn: (tx: Tx) => Promise<T>, opts?: TxOptions) => txWithCommitHooks(fn, opts),
 }
