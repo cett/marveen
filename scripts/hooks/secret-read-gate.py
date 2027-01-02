@@ -3962,7 +3962,13 @@ def main() -> None:
             sys.stderr.write('SECRET READ GATE: BLOCKED -- %s. The key store/%s is not for an agent to read or change.\n' % (why, KEY_NAME))
         sys.exit(2)
     except BaseException as exc:  # noqa: BLE001 -- fail closed: a bug is a block
-        sys.stderr.write('SECRET READ GATE: BLOCKED -- internal error while checking the call (%s).\n' % type(exc).__name__)
+        # `glob.iglob(include_hidden=True)` needs Python 3.11: below it every glob word ends here. Only the text differs, the
+        # block is the same. No fallback glob without the hidden files: it would let a pattern pass over a token file.
+        if sys.version_info < (3, 11) and isinstance(exc, TypeError) and 'include_hidden' in str(exc):
+            sys.stderr.write('SECRET READ GATE: BLOCKED -- this check needs Python 3.11 or newer, but python3 is %d.%d.%d. '
+                             'Put a newer python3 first on PATH.\n' % tuple(sys.version_info[:3]))
+        else:
+            sys.stderr.write('SECRET READ GATE: BLOCKED -- internal error while checking the call (%s).\n' % type(exc).__name__)
         sys.exit(2)
     sys.exit(0)
 
