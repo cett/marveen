@@ -481,7 +481,7 @@ fi
 
 # Same for the folder-trust question of the install dir, in the config root this session boots from. The startup guard below
 # still answers the dialog if it shows up anyway.
-if command -v node >/dev/null 2>&1 && [ -f "$INSTALL_DIR/dist/web/agent-process-config.js" ]; then
+if command -v node >/dev/null 2>&1; then
   node "$INSTALL_DIR/scripts/main-agent-trust.mjs" "${MAIN_CFG_DIR:-$HOME}/.claude.json" "$INSTALL_DIR" \
     >>"$INSTALL_DIR/store/channels-failures.log" 2>&1 || true
 fi

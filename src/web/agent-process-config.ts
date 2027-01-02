@@ -794,13 +794,7 @@ function mainRepoRootOfLinkedWorktree(dir: string, dotGitFile: string): string |
 // symlinked homes) since Claude Code keys trust by the resolved path. Write is
 // atomic and only performed on actual change, so a live Claude Code process
 // racing us never sees a torn file and an already-stamped launch is a no-op.
-export function stampProjectTrustForDir(
-  dotClaudePath: string,
-  projectDir: string,
-  // false: folder trust only. The main channels session (scripts/main-agent-trust.mjs) runs in the project root itself and
-  // needs no import consent, so it must not grant one.
-  { externalImports = true }: { externalImports?: boolean } = {},
-): boolean {
+export function stampProjectTrustForDir(dotClaudePath: string, projectDir: string): boolean {
   try {
     let data: Record<string, unknown> = {}
     if (existsSync(dotClaudePath)) {
@@ -842,8 +836,8 @@ export function stampProjectTrustForDir(
     const rootEntry = (projects[root] && typeof projects[root] === 'object')
       ? projects[root] as Record<string, unknown>
       : {}
-    if (!externalImports || rootEntry.hasClaudeMdExternalIncludesApproved === true) {
-      // not asked for, or already approved: nothing to write
+    if (rootEntry.hasClaudeMdExternalIncludesApproved === true) {
+      // already approved: nothing to write
     } else if (rootEntry.hasClaudeMdExternalIncludesApproved === false && rootEntry.hasClaudeMdExternalIncludesWarningShown === true) {
       // An explicit No (the dialog was shown and answered): the operator's choice stays. The persona import of this
       // agent is then disabled until someone sets the flag back by hand.
@@ -856,7 +850,7 @@ export function stampProjectTrustForDir(
     if (!changed) return false
     data.projects = projects
     atomicWriteFileSync(dotClaudePath, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
-    logger.info({ dotClaudePath, projectDir, externalImports }, 'project-trust: stamped the first-run consent of a project')
+    logger.info({ dotClaudePath, projectDir }, 'project-trust: stamped folder-trust and external-includes consent for the agent project')
     return true
   } catch (err) {
     // Unparseable/unwritable file: leave it to Claude Code (same policy as

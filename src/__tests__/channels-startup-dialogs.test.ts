@@ -8,7 +8,6 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { stampProjectTrustForDir } from '../web/agent-process-config.js'
 
 const ROOT = resolve(__dirname, '..', '..')
 
@@ -147,37 +146,12 @@ describe('channels.sh and the folder-trust dialog', () => {
   })
 
   it('stamps the trust of the install dir before the session starts', () => {
-    mkdirSync(join(install, 'dist', 'web'), { recursive: true })
-    writeFileSync(join(install, 'dist', 'web', 'agent-process-config.js'), '')
     stub('node', `echo "node $*" >> "${log}"`)
     const r = run({ ready: READY })
     const stamp = r.calls.findIndex((l) => l.includes('main-agent-trust.mjs'))
     expect(stamp).toBeGreaterThan(-1)
     expect(r.calls[stamp]).toMatch(new RegExp(`main-agent-trust\\.mjs ${dir}/\\.claude\\.json \\S*/install$`))
     expect(stamp).toBeLessThan(r.calls.findIndex((l) => l.startsWith('new-session')))
-  })
-})
-
-describe('the trust stamp of the main session', () => {
-  it('the helper asks for the folder trust only', () => {
-    copyFileSync(join(ROOT, 'scripts', 'main-agent-trust.mjs'), join(install, 'scripts', 'main-agent-trust.mjs'))
-    mkdirSync(join(install, 'dist', 'web'), { recursive: true })
-    writeFileSync(join(install, 'package.json'), '{"type":"module"}')
-    writeFileSync(
-      join(install, 'dist', 'web', 'agent-process-config.js'),
-      'export function stampProjectTrustForDir(...args) { process.stdout.write(JSON.stringify(args)) }\n',
-    )
-    const r = spawnSync(process.execPath, [join(install, 'scripts', 'main-agent-trust.mjs'), '/cfg/.claude.json', '/proj'], { encoding: 'utf-8' })
-    expect(r.status).toBe(0)
-    expect(JSON.parse(r.stdout)).toEqual(['/cfg/.claude.json', '/proj', { externalImports: false }])
-  })
-
-  it('externalImports false writes the folder trust and no import consent', () => {
-    const file = join(dir, '.claude.json')
-    expect(stampProjectTrustForDir(file, install, { externalImports: false })).toBe(true)
-    const text = readFileSync(file, 'utf-8')
-    expect(text).toContain('"hasTrustDialogAccepted": true')
-    expect(text).not.toContain('hasClaudeMdExternalIncludesApproved')
   })
 })
 
