@@ -24,7 +24,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 - **[API]** Backup archives are named `fleet-archive-<stamp>`. The backups endpoints list, verify and delete both the new and the older `claudeclaw-<stamp>` archives.
 - A new install seeds three egress hosts instead of a long list; the operator adds the rest. Existing databases are not changed.
-- A pending skill proposal that the live skill has moved past (its text, description or companion files changed, or the skill was revoked or deleted) is closed automatically, in the same write that outran it: it is marked expired with the reason, its text is kept, and its submitting agent gets a notice asking for a resubmission when the change is still wanted. The pending list marks such a proposal as outdated, and it can only be rejected, not activated.
+- **[API]** A pending skill proposal that the live skill has moved past (its text, description or companion files changed, or the skill was revoked or deleted) is closed automatically, in the same write that outran it: it is marked expired with the reason, its text is kept, and its submitting agent gets a notice asking for a resubmission when the change is still wanted (no notice when the skill was revoked or deleted). The pending list marks such a proposal as outdated, and it can only be rejected, not activated.
 
 ### The changelog starts here
 
