@@ -22,8 +22,10 @@ function sources(dir: string, ext: string): string[] {
     return e.name.endsWith(ext) ? [path] : []
   })
 }
+// channels.sh passes the flag through CHANNEL_ARGS (empty on an install with no channel): its launch lines are the ones that
+// expand it, and the assignment of the variable is not a launch.
 const launchLines = (path: string) => readFileSync(path, 'utf-8').split('\n')
-  .filter((l) => !/^\s*(#|\/\/|\*)/.test(l) && /--channels (plugin:|\$)/.test(l))
+  .filter((l) => !/^\s*(#|\/\/|\*|CHANNEL_ARGS=)/.test(l) && /--channels (plugin:|\$)|\$\{CHANNEL_ARGS\}/.test(l))
 
 describe('the launch paths of the main channel claude', () => {
   it('are the listed ones, and there is no other', () => {
