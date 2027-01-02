@@ -1929,7 +1929,7 @@ export function startChannelPluginMonitor(): NodeJS.Timeout | null {
       // because the recovery differs: Escape on the trust/bypass dialogs
       // selects "No, exit" and QUITS the TUI -- the session respawns straight
       // back into the same dialog (respawn loop), which is the fresh-install
-      // "scheduled tasks pile up" incident (Oligo2000 VPS, 2026-07-22). These
+      // "scheduled tasks pile up" incident (a VPS install, 2026-07-22). These
       // panes get the channels.sh-style dialog answers instead; only the
       // login picker is alert-only (nobody can log in on the operator's behalf).
       const firstRunGate = pane != null ? detectsFirstRunGate(pane) : null

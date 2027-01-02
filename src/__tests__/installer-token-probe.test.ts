@@ -2,7 +2,7 @@
 // Telegram bot token and SAY IT in human language when the token is invalid,
 // webhook-bound, or owned by another running install -- instead of the
 // customer meeting an opaque plugin "-32000" at first contact (measured live,
-// Szabolcs's 2026-08-07 install with a reused test-bot token). Warn-only by
+// an install of 2026-08-07 with a reused test-bot token). Warn-only by
 // design: the headless derive contract forbids new interactive reads, and a
 // transient network error must not block an install.
 import { describe, it, expect } from 'vitest'

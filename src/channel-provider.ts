@@ -110,7 +110,7 @@ const telegramProvider: ChannelProvider = {
 }
 
 // MCPTOKEN807: a syntactically valid token (getMe ok) can still be UNUSABLE by
-// our poller. Two live-measured cases (Szabolcs, 2026-08-07 fresh install with
+// our poller. Two live-measured cases (a fresh install of 2026-08-07 with
 // a reused test-bot token): a webhook bound to the bot, or another running
 // install already long-polling getUpdates -- either way the plugin dies with an
 // opaque "-32000" at runtime. Probe BOTH at save time and answer in human
