@@ -389,19 +389,26 @@ kill "$UNRELATED" 2>/dev/null || true
 
 reset_cell
 drv "$(input_of SUPW igen)" check
+# a process with the name of a driver run that is not ours, started first: it must survive this cell
+( exec -a 'window-driver.sh cutover' sleep 300 ) >/dev/null 2>&1 & BYSTANDER=$!
 fifo="$ROOT/in.fifo"; rm -f "$fifo"; mkfifo "$fifo"
 ( printf 'SUP\nOWN\nAPP\ncutover\n'; sleep 120 ) > "$fifo" & wpid=$!
 drv "$fifo" cutover & djob=$!
 i=0; while [ ! -f "$ST/listener" ] && [ "$i" -lt 60 ]; do sleep 1; i=$((i + 1)); done
 tpid="$(cat "$ST/listener" 2>/dev/null || true)"
 check "SIGTERM cell: the trial server is up before the signal" "$([ -n "$tpid" ] && echo yes || echo no)"
-dpid="$(pgrep -f 'window-driver.sh cutover' | head -1 || true)"
+# the PID comes from this fixture's own lock. Never search the process table by name: that can hit another driver run,
+# a live cutover included.
+dpid="$(cat "$BK/window/driver/lock/pid" 2>/dev/null || true)"
+check "SIGTERM cell: the driver of this fixture holds the lock" "$([ -n "$dpid" ] && kill -0 "$dpid" 2>/dev/null && echo yes || echo no)"
 [ -n "$dpid" ] && kill -TERM "$dpid" 2>/dev/null
 wait "$djob" 2>/dev/null || true
 sleep 2
 check "SIGTERM to the driver stops the trial server (listener file gone)" "$([ ! -f "$ST/listener" ] && echo yes || echo no)"
 check "SIGTERM cell: the trial process is gone" "$([ -n "$tpid" ] && kill -0 "$tpid" 2>/dev/null && echo no || echo yes)"
 check "SIGTERM cell: the passfile is gone" "$([ ! -e "$BK/window.pgpass" ] && echo yes || echo no)"
+check "SIGTERM cell: another driver run on the machine is not signalled" "$(kill -0 "$BYSTANDER" 2>/dev/null && echo yes || echo no)"
+kill "$BYSTANDER" 2>/dev/null || true
 kill "$wpid" 2>/dev/null || true
 
 check "static: the driver has no sed -e (no password in a command line)" "$([ "$(grep -c 'sed -e' "$DRIVER" || true)" = 0 ] && echo yes || echo no)"

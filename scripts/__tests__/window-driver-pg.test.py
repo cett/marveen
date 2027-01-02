@@ -18,6 +18,7 @@ FLEET_WINDOW_PG_KEEP=1 keeps the directory for reading.
 import glob
 import hashlib
 import os
+import pathlib
 import plistlib
 import pty
 import re
@@ -1057,7 +1058,7 @@ class WindowDriverRealPg(unittest.TestCase):
         d.wait_for('Type rendben when all four are fine: ')
         os.killpg(d.pid, signal.SIGHUP)
         self.assertEqual(d.finish(), 130, d.text[-3000:])
-        named = [open(os.path.join(r, 'signal.txt')).read() for r, _, fs in os.walk(self.w.bk) if 'signal.txt' in fs]
+        named = [pathlib.Path(r, 'signal.txt').read_text() for r, _, fs in os.walk(self.w.bk) if 'signal.txt' in fs]
         self.assertEqual([n.split(' 2')[0] for n in named], ['stopped by SIGHUP'])
         self.back()
         self.assert_old_installation(booted=True)  # the trial server had booted
