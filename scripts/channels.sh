@@ -256,6 +256,19 @@ for _p in $CHANNEL_PLUGINS_EXTRA; do
 done
 unset _p
 
+# A first install without a bot token = no channel (the rule and its marker: scripts/channel-token.sh). The main agent still
+# gets its session (scheduled tasks and the dashboard talk to it), but without --channels: a plugin that cannot log in never
+# comes up, and the watchdog below would restart the service over and over. The wait loop notices a token added later and
+# starts over with the channel. Extra channel plugins keep the old path.
+. "$INSTALL_DIR/scripts/channel-token.sh"
+CHANNEL_CONFIGURED=1
+CHANNEL_ARGS="--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+if [ -z "$EXTRA_CHANNELS" ] && main_channel_dropped "$INSTALL_DIR" "$CHANNEL_PROVIDER"; then
+  CHANNEL_CONFIGURED=0
+  CHANNEL_ARGS=""
+  echo "channels.sh: no $CHANNEL_PROVIDER bot token -- the main agent session starts WITHOUT a channel; add the token (dashboard, or ~/.claude/channels/$CHANNEL_PROVIDER/.env) and it connects by itself (token kept elsewhere: delete store/.no-channel)" >&2
+fi
+
 # ROOT-CAUSE NOTE (kali-linux WSL, claude-code 2.1.152, 2026-05-27):
 # Inbound MCP notifications from the `--channels` plugin go through a SECOND
 # gate beyond --dangerously-skip-permissions / --dangerously-load-development-
@@ -405,6 +418,7 @@ MODEL_FLAG=""
 # prints nothing, CFG_ENV stays EMPTY and the agent keeps the shared ~/.claude --
 # strict no-op for existing installs (no setting, no fleet token, no dist build).
 CFG_ENV=""
+MAIN_CFG_DIR=""
 mkdir -p "$INSTALL_DIR/store" 2>/dev/null || true
 _node_bin="$(command -v node || true)"
 if [ -n "$_node_bin" ] && [ -f "$INSTALL_DIR/dist/web/agent-process.js" ]; then
@@ -434,6 +448,7 @@ if [ -n "$_node_bin" ] && [ -f "$INSTALL_DIR/dist/web/agent-process.js" ]; then
     # dir and the active token always match; $(cat) is evaluated in the launched shell so the secret never
     # lands in the argv/`ps` command string. See main_cfg_env.
     CFG_ENV="$(main_cfg_env "$_cfg_mode" "$_cfg_dir")"
+    MAIN_CFG_DIR="$_cfg_dir"
     echo "$(date '+%Y-%m-%d %H:%M:%S') channels.sh: main-agent $_cfg_mode CLAUDE_CONFIG_DIR=$_cfg_dir" >> "$INSTALL_DIR/store/channels-failures.log"
   fi
   unset _cfg_line _cfg_mode _cfg_dir
@@ -462,6 +477,13 @@ if command -v node >/dev/null 2>&1; then
       }
     } catch (e) { /* unparseable/unwritable: leave for Claude Code */ }
   ' 2>/dev/null || true
+fi
+
+# Same for the folder-trust question of the install dir, in the config root this session boots from. The startup guard below
+# still answers the dialog if it shows up anyway.
+if command -v node >/dev/null 2>&1; then
+  node "$INSTALL_DIR/scripts/main-agent-trust.mjs" "${MAIN_CFG_DIR:-$HOME}/.claude.json" "$INSTALL_DIR" \
+    >>"$INSTALL_DIR/store/channels-failures.log" 2>&1 || true
 fi
 
 # Régi session takarítás
@@ -628,7 +650,7 @@ $TMUX kill-session -t "$SESSION" 2>/dev/null || true
 # X2/B (review): the agent-session marker of the break-glass CLIs (src/agent-session-guard.ts). The channel session is not
 # always named by the patterns (a headless claude -p child, an overridden name), so it carries the marker too.
 $TMUX new-session -d -s "$SESSION" -c "$INSTALL_DIR" \
-  "export FLEET_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+  "export FLEET_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}${CHANNEL_ARGS}"
 
 # Session startup guard: a Claude Code first-run dialogusait auto-accept-eljuk
 # kulonben a headless session orokre parkolna a prompton es a Telegram plugin
@@ -636,12 +658,33 @@ $TMUX new-session -d -s "$SESSION" -c "$INSTALL_DIR" \
 #  - "Bypass Permissions mode" (--dangerously-skip-permissions confirmation,
 #    valasz: 2 Enter = "Yes, I accept")
 #  - "Do you trust the files in this folder?" / "trust" prompts (Y Enter)
+#  - "Trust this folder?" (the newer wording): its cursor starts on "No, exit", see answer_trust_question
 #  - "Welcome to Claude Code" / kezdo vezetes (Enter a folytatashoz)
 # 12 sec timeout ket retry-jal, mert WSL/tmux paint slow lehet first-run-on.
 #
 # EPERM fallback (Claude Code 2.1.183+ regression): launching --channels in a
 # trusted project directory throws EPERM before any dialog appears. Detected
 # below; one auto-restart from /tmp where the trust dialog fires instead.
+
+# The newer folder-trust dialog starts on "No, exit", so a blind Enter quits the session. Enter goes out only when the cursor
+# is seen on the Yes line; otherwise it is moved towards it and the pane is read again. No cursor found = no keystroke.
+# The question is always about a directory this script started the session in (the install dir, or its own /tmp fallback).
+answer_trust_question() { # answer_trust_question <pane>
+  local cursor='^([[:space:]]|│)*(❯|>)[[:space:]]*([0-9]+\.[[:space:]]*)?' yes no
+  if printf '%s\n' "$1" | grep -qE "${cursor}Yes, "; then
+    $TMUX send-keys -t "$SESSION" Enter
+    return 0
+  fi
+  no="$(printf '%s\n' "$1" | grep -nE "${cursor}No, " | head -1 | cut -d: -f1)"
+  yes="$(printf '%s\n' "$1" | grep -nE 'Yes, (I trust|proceed)' | head -1 | cut -d: -f1)"
+  [ -n "$no" ] && [ -n "$yes" ] || return 0
+  if [ "$yes" -gt "$no" ]; then
+    $TMUX send-keys -t "$SESSION" Down
+  else
+    $TMUX send-keys -t "$SESSION" Up
+  fi
+}
+
 _eperm_restarted=0
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
   sleep 1
@@ -669,7 +712,7 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
         # entry); see the PR description / card 7EB18437.
         [ -e "$INSTALL_DIR/CLAUDE.md" ] && ln -sf "$INSTALL_DIR/CLAUDE.md" "$_CHANNELS_STARTDIR/CLAUDE.md" 2>/dev/null || true
         $TMUX new-session -d -s "$SESSION" -c "$_CHANNELS_STARTDIR" \
-          "export FLEET_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+          "export FLEET_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}${CHANNEL_ARGS}"
         unset _CHANNELS_STARTDIR
       fi
       continue
@@ -681,6 +724,11 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
       ;;
     *"Do you trust the files in this folder?"*)
       $TMUX send-keys -t "$SESSION" "1" Enter
+      sleep 1
+      continue
+      ;;
+    *"Trust this folder?"*|*"Trust this repository"*)
+      answer_trust_question "$pane"
       sleep 1
       continue
       ;;
@@ -699,9 +747,34 @@ unset _eperm_restarted
 # Set agent name once the session is ready. (/remote-control dropped: the operator no
 # longer uses Remote Control.)
 _bot_name="${BOT_NAME:-${MAIN_AGENT_ID:-fleetward}}"
-sleep 1
-$TMUX send-keys -t "$SESSION" "/name ${_bot_name}" Enter
-unset _bot_name
+
+# A typed command ends in Enter, and on a question still on the screen that Enter is the answer (Escape quits there too).
+open_question() { # open_question <pane>
+  case "$1" in
+    *[Ee]"nter to confirm"*|*[Ee]"nter to continue"*|*"trust the files"*|*"Trust this folder?"*|*"Trust this repository"*) return 0 ;;
+    *"No, exit"*|*"Yes, I accept"*|*"Select login method"*|*"Choose the text style"*) return 0 ;;
+  esac
+  return 1
+}
+# So /name goes out only into a pane that reads as a ready prompt with nothing open; otherwise the name is skipped, which
+# costs nothing but the label.
+prompt_ready() { # prompt_ready <pane>
+  ! open_question "$1" &&
+    printf '%s\n' "$1" | grep -qE 'shift\+tab to cycle|bypass permissions on|\? for shortcuts|Listening for channel messages'
+}
+_named=0
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  sleep 1
+  # a session that is gone has no pane to read
+  pane="$($TMUX capture-pane -t "$SESSION" -p 2>/dev/null)" || break
+  if prompt_ready "$pane"; then
+    $TMUX send-keys -t "$SESSION" "/name ${_bot_name}" Enter
+    _named=1
+    break
+  fi
+done
+[ "$_named" = "1" ] || echo "channels.sh: the main session shows no ready prompt -- /name not sent; see: tmux attach -t $SESSION" >&2
+unset _bot_name _named
 
 # Reset the keep-alive watchdog baseline so a session that was just restarted
 # is not immediately judged stale by the dashboard's checkMainKeepaliveStaleness
@@ -744,7 +817,7 @@ date +%s > "$INSTALL_DIR/store/.channel-last-respawn"
 #
 # We sequence both checks, log the decision, and fire only when both agree.
 # The subshell is detached so the main script keeps moving to the wait-loop.
-(
+[ "$CHANNEL_CONFIGURED" = "1" ] && (
   sleep 15
   CLAUDE_PID="$($TMUX list-panes -t "$SESSION" -F '#{pane_pid}' 2>/dev/null | head -1)"
   # Check 1: bun grandchild of the marveen-channels claude
@@ -764,6 +837,11 @@ date +%s > "$INSTALL_DIR/store/.channel-last-respawn"
   # disabled (Enable-only submenu has no Reconnect, the Up+Enter+Enter sequence
   # would land somewhere unsafe). See classify_mcp_plugin_row above for why the
   # matching is row-scoped and glyph-agnostic.
+  # Not into an open question: Escape and the Enter of /mcp would answer it.
+  if open_question "$($TMUX capture-pane -t "$SESSION" -p 2>/dev/null || true)"; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') channels.sh post-init: a question is open in the session, skipping the /mcp probe" >> "$INSTALL_DIR/store/channels-failures.log"
+    exit 0
+  fi
   $TMUX send-keys -t "$SESSION" Escape
   sleep 1
   $TMUX send-keys -t "$SESSION" "/mcp" Enter
@@ -795,7 +873,7 @@ date +%s > "$INSTALL_DIR/store/.channel-last-respawn"
 ) &
 
 # Bot menu setup (Telegram only; Slack uses App Manifest)
-if [ "$CHANNEL_PROVIDER" = "telegram" ]; then
+if [ "$CHANNEL_CONFIGURED" = "1" ] && [ "$CHANNEL_PROVIDER" = "telegram" ]; then
   "$INSTALL_DIR/scripts/set-bot-menu.sh" &
 fi
 
@@ -834,6 +912,18 @@ PLUGIN_DEAD_SINCE=0
 # Várakozás amíg a session él
 while $TMUX has-session -t "$SESSION" 2>/dev/null; do
   sleep 5
+
+  if [ "$CHANNEL_CONFIGURED" = "0" ]; then
+    # No plugin to watch. The keep-alive file is kept fresh so that no staleness watchdog restarts a session that has no
+    # channel to be deaf on.
+    touch "$INSTALL_DIR/store/.channel-keepalive"
+    if ! main_channel_dropped "$INSTALL_DIR" "$CHANNEL_PROVIDER"; then
+      echo "channels.sh: a $CHANNEL_PROVIDER bot token appeared (or store/.no-channel was deleted) -- restarting the main session with the channel" >&2
+      $TMUX kill-session -t "$SESSION" 2>/dev/null || true
+      exec /bin/bash "$INSTALL_DIR/scripts/channels.sh"
+    fi
+    continue
+  fi
 
   NOW=$(date +%s)
   _plugin_alive=false
@@ -883,7 +973,8 @@ ELAPSED=$(( $(date +%s) - START_TS ))
 if [ "$ELAPSED" -lt 30 ]; then
   echo "WARN: channels session exited after ${ELAPSED}s (likely config error). Check logs." >&2
   echo "$(date '+%Y-%m-%d %H:%M:%S') rapid-exit after ${ELAPSED}s" >> "$INSTALL_DIR/store/channels-failures.log"
-  FAIL_COUNT=$(wc -l < "$INSTALL_DIR/store/channels-failures.log" 2>/dev/null || echo 0)
+  # Failures, not lines: the same log also takes the diagnostics of every start (config helper, vault inject).
+  FAIL_COUNT=$(grep -c ' rapid-exit after ' "$INSTALL_DIR/store/channels-failures.log" 2>/dev/null || true)
   FAIL_COUNT=$((FAIL_COUNT))
   if [ "$FAIL_COUNT" -ge 5 ]; then
     echo "ERROR: ${FAIL_COUNT} rapid failures detected. Waiting 300s before next attempt." >&2
