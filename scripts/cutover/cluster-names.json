@@ -1,6 +1,0 @@
-{
-  "old_chain_v1_checksum": "cce83b15e03792e68f130060f6e2d67ee6830fd758513795dcd614bf50a336ed",
-  "database": { "from": "marveen", "to": "fleet" },
-  "drill_template": { "from": "marveen_drill_tpl", "to": "fleet_drill_tpl" },
-  "optional_roles": [{ "from": "marveen_drill", "to": "fleet_drill" }]
-}

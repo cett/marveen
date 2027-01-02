@@ -266,7 +266,6 @@ SYNTHETIC = {
     ("generate-error-schema", "src/api-error-catalog.ts"),
     ("seed-coverage", "README.md"),
     ("skill-lint", "README.md"),
-    ("window-driver-pg", "src/migrations-pg"),  # opt-in on macOS: it skips itself in CI, whatever changed
 }
 # tests that name a bare "src" / "web" / "docs" directory of a temporary tree, never of the repo
 SYNTHETIC_TREES = {

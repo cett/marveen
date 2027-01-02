@@ -24,9 +24,8 @@ Earlier entries are in the git history of this file.
 
 - **Breaking.** The application, the scripts and the installers read the `FLEET_` names only. The former `MARVEEN_` names are ignored, without a warning or a refusal at start. Rename every such key before updating: in `.env`, secret mount file names, launchd plists, systemd units, the env blocks of settings and MCP files, shell start files and command schedules.
 - The gates and hooks read the same `FLEET_` names. Their decisions do not change, and a former name no longer grants or exempts anything.
-- **Breaking.** The default database (`fleet`), the database roles (`fleet_owner`, `fleet_app`, `fleet_backup`, `fleet_drill`), the passfile names and the dump prefix (`fleet-`) are new, and the migration chain is one baseline. An existing database needs the steps of `scripts/cutover/OUTSIDE-STEPS.md` first. Dumps with the former prefix are neither listed nor deleted.
+- **Breaking.** The default database (`fleet`), the database roles (`fleet_owner`, `fleet_app`, `fleet_backup`, `fleet_drill`), the passfile names and the dump prefix (`fleet-`) are new, and the migration chain is one baseline. Dumps with the former prefix are neither listed nor deleted.
 - **Breaking.** The main agent's default id is `fleetward`. An install that has `MAIN_AGENT_ID` in `.env` keeps its id; one that does not must add its current id before updating.
-- New: `scripts/cutover/env-leftover-check.sh` lists the places that still hold a former key, by key name only, and reports a place it cannot read as a failure.
 
 ### Upgrade-only code removed
 
@@ -146,9 +145,7 @@ Test the service scripts after the update: `bash scripts/stop.sh && bash scripts
 - **[Fix]** When a scheduled prompt stayed unsent in the input box and had to be cleared, the run was lost without a trace. It is now queued again for up to 60 minutes from its first start, and after that it is recorded as lost and shown on the dashboard. A run is queued again, or sent again with Enter, only when the text in the box shows that it has not started. When only the end of the prompt is left and that cannot be told, the run is recorded as lost and shown on the dashboard, so it never starts twice.
 - **[Fix]** A stuck prompt is also recognised when it wraps over several lines or the input box has scrolled.
 
-### A tool that compares the catalogs of two PostgreSQL databases
-
-- `scripts/pg-catalog-compare.ts` reads two databases in read-only transactions and fails on every difference that is not in the declared rename map. With `--catalog-only` it reads no table row, for use on a live database.
+### Migration refusal and memory capture
 - A database made by the old migration chain is refused with a message that names the situation, when the build ships a new first migration. This build still ships the old chain, so nothing changes for a running install.
 - A memory saved by the conversation capture or the daily digest carries the configured main agent id instead of the column default.
 
