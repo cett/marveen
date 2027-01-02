@@ -1,7 +1,8 @@
-// The dashboard's channel monitor on an install with no bot token. channels.sh starts the main session with no channel plugin
-// there, so the monitor must not read the missing plugin as an outage and respawn the session; with a token it watches as
-// before. The monitor loop cannot be driven in a unit test, so the decision is tested as a function and its place in the
-// loop is pinned on the source (the convention of the sibling channel-monitor tests).
+// The dashboard's channel monitor on a first install with no bot token (marker store/.no-channel). channels.sh starts the
+// main session with no channel plugin there, so the monitor must not read the missing plugin as an outage and respawn the
+// session; with a token, and on an install without the marker, it watches as before. The monitor loop cannot be driven in a
+// unit test, so the decision is tested as a function and its place in the loop is pinned on the source (the convention of
+// the sibling channel-monitor tests).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -36,11 +37,17 @@ describe('mainChannelConfigured', () => {
     expect(mainChannelConfigured(install, 'telegram', home)).toBe(true)
   })
 
-  it('no token: not configured', () => {
+  it('no token and no marker (an existing install): still watched', () => {
+    expect(mainChannelConfigured(install, 'telegram', home)).toBe(true)
+  })
+
+  it('no token and the marker: not configured', () => {
+    put(join(install, 'store', '.no-channel'), '')
     expect(mainChannelConfigured(install, 'telegram', home)).toBe(false)
   })
 
   it('extra channel plugins keep the watch even without a primary token, as channels.sh keeps --channels', () => {
+    put(join(install, 'store', '.no-channel'), '')
     put(join(install, '.env'), 'CHANNEL_PLUGINS_EXTRA=discord@claude-plugins-official\n')
     expect(mainChannelConfigured(install, 'telegram', home)).toBe(true)
   })

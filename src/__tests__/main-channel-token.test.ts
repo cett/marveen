@@ -1,11 +1,12 @@
-// "Does the main agent have a channel at all" is answered twice: scripts/channel-token.sh (channels.sh and the installers)
-// and src/web/main-channel-token.ts (the dashboard). Every case below is put to both, so they cannot drift apart.
+// "May the main agent run without its channel" is answered twice: scripts/channel-token.sh (channels.sh and the installers)
+// and src/web/main-channel-token.ts (the dashboard). Every case below is put to both, so they cannot drift apart. The marker
+// is written by the shell side only, on a first install.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { mainChannelTokenPresent } from '../web/main-channel-token.js'
+import { mainChannelDropped, mainChannelTokenPresent } from '../web/main-channel-token.js'
 
 const SCRIPT = resolve(__dirname, '..', '..', 'scripts', 'channel-token.sh')
 
@@ -80,5 +81,52 @@ describe('main channel token', () => {
 
   it('a provider that pairs without a token line always counts as configured', () => {
     expect(both('whatsapp')).toMatchObject({ shell: true, ts: true })
+  })
+})
+
+describe('dropping the channel', () => {
+  const marker = () => join(install, 'store', '.no-channel')
+  const shell = (call: string): boolean =>
+    spawnSync('bash', ['-c', `. "${SCRIPT}"; ${call}`], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home } }).status === 0
+  /** The TS answer first: the shell rule removes a marker it has outgrown. */
+  const dropped = () => {
+    const ts = mainChannelDropped({ provider: 'telegram', installDir: install, home, env: {} })
+    return { ts, shell: shell(`main_channel_dropped "${install}" telegram`) }
+  }
+  const markFirst = (first: string) => shell(`main_channel_mark_first_install "${install}" telegram ${first}`)
+
+  it('no marker: the channel stays although no token is found', () => {
+    expect(dropped()).toEqual({ ts: false, shell: false })
+  })
+
+  it('marker and no token: dropped', () => {
+    put(marker(), '')
+    expect(dropped()).toEqual({ ts: true, shell: true })
+    expect(existsSync(marker())).toBe(true)
+  })
+
+  it('marker and a token: the channel stays and the marker is gone, so a token lost from sight later changes nothing', () => {
+    put(marker(), '')
+    put(homeEnv('telegram'), 'TELEGRAM_BOT_TOKEN=fixture-value\n')
+    expect(dropped()).toEqual({ ts: false, shell: false })
+    expect(existsSync(marker())).toBe(false)
+    rmSync(homeEnv('telegram'))
+    expect(dropped()).toEqual({ ts: false, shell: false })
+  })
+
+  it('a first install without a token is marked', () => {
+    expect(markFirst('1')).toBe(true)
+    expect(existsSync(marker())).toBe(true)
+  })
+
+  it('a re-run on an existing install is never marked', () => {
+    expect(markFirst('0')).toBe(true)
+    expect(existsSync(marker())).toBe(false)
+  })
+
+  it('a first install with a token is not marked', () => {
+    put(homeEnv('telegram'), 'TELEGRAM_BOT_TOKEN=fixture-value\n')
+    expect(markFirst('1')).toBe(true)
+    expect(existsSync(marker())).toBe(false)
   })
 })

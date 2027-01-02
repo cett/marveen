@@ -1,6 +1,8 @@
-// channels.sh without a bot token: the main agent gets a session with no --channels plugin, the plugin watchdog does not run,
-// and a token added later restarts it with the channel. The REAL script runs in a throwaway install dir against a stub tmux
-// and claude; its PATH line is narrowed to the stubs and /usr/bin:/bin, so no real tmux server can be reached.
+// channels.sh on a first install without a bot token (marker store/.no-channel): the main agent gets a session with no
+// --channels plugin, the plugin watchdog does not run, and a token added later restarts it with the channel. Without the
+// marker (an existing install) the channel stays on even when no token is found. The REAL script runs in a throwaway install
+// dir against a stub tmux and claude; its PATH line is narrowed to the stubs and /usr/bin:/bin, so no real tmux server can
+// be reached.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -57,8 +59,33 @@ function run(alive: number, onSecond = ':'): { launches: string[]; calls: string
   return { launches: calls.split('\n').filter((l) => l.startsWith('new-session')), calls, code: r.status, err: r.stderr ?? '' }
 }
 
+const marker = () => join(install, 'store', '.no-channel')
+/** What the installer leaves behind after a first install without a token. */
+function mark(): void {
+  mkdirSync(join(install, 'store'), { recursive: true })
+  writeFileSync(marker(), '')
+}
+
 describe('channels.sh without a bot token', () => {
+  it('an existing install (no marker) keeps --channels although no token is found', () => {
+    const r = run(1)
+    expect(r.launches).toHaveLength(1)
+    expect(r.launches[0]).toContain('--channels plugin:telegram@claude-plugins-official')
+    expect(r.err).not.toContain('no telegram bot token')
+  })
+
+  it('a token seen at start removes a left-over marker for good', () => {
+    mark()
+    const tokenDir = join(dir, '.claude', 'channels', 'telegram')
+    mkdirSync(tokenDir, { recursive: true })
+    writeFileSync(join(tokenDir, '.env'), 'TELEGRAM_BOT_TOKEN=fixture-value\n')
+    const r = run(1)
+    expect(r.launches[0]).toContain('--channels')
+    expect(existsSync(marker())).toBe(false)
+  })
+
   it('starts the main session without --channels and says why', () => {
+    mark()
     const r = run(2)
     expect(r.launches).toHaveLength(1)
     expect(r.launches[0]).toContain('-s agent-a-channels')
@@ -70,11 +97,13 @@ describe('channels.sh without a bot token', () => {
   })
 
   it('keeps the keep-alive file fresh while it waits', () => {
+    mark()
     run(3)
     expect(statSync(join(install, 'store', '.channel-keepalive')).mtimeMs).toBeGreaterThan(Date.now() - 60_000)
   })
 
   it('a token added later restarts the session with the channel', () => {
+    mark()
     const tokenDir = join(dir, '.claude', 'channels', 'telegram')
     const r = run(3, `mkdir -p "${tokenDir}"; echo TELEGRAM_BOT_TOKEN=fixture-value > "${tokenDir}/.env"`)
     expect(r.launches).toHaveLength(2)
@@ -82,6 +111,7 @@ describe('channels.sh without a bot token', () => {
     expect(r.launches[1]).toContain('--channels plugin:telegram@claude-plugins-official')
     expect(r.err).toContain('token appeared')
     expect(r.err).not.toContain('fixture-value')
+    expect(existsSync(marker())).toBe(false)
   })
 
   it('with a token the launch is what it was', () => {

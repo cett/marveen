@@ -8,7 +8,7 @@ import { WEB_PORT } from '../config.js'
 import { logger } from '../logger.js'
 import { MAIN_AGENT_ID, SERVICE_ID, BOT_NAME, CHANNEL_PROVIDER, PROJECT_ROOT, STORE_DIR, RESPAWN_ENABLED } from '../config.js'
 import { agentDir, listAgentNames, readAgentChannelProvider, readMainModelRaw } from './agent-config.js'
-import { mainChannelTokenPresent } from './main-channel-token.js'
+import { mainChannelDropped } from './main-channel-token.js'
 import {
   agentHasChannel,
   agentSessionName,
@@ -876,12 +876,12 @@ function readConfiguredMainModel(): string {
   return readMainModelRaw()
 }
 
-/** The rule of scripts/channels.sh: extra channel plugins, or a bot token of the primary provider. */
+/** The rule of scripts/channels.sh: no channel only without extra channel plugins AND when the primary one is dropped. */
 export function mainChannelConfigured(
   projectRoot: string = PROJECT_ROOT, provider: string = CHANNEL_PROVIDER, home?: string,
 ): boolean {
   return readExtraChannelPluginIds(projectRoot).length > 0
-    || mainChannelTokenPresent({ provider, installDir: projectRoot, home })
+    || !mainChannelDropped({ provider, installDir: projectRoot, home })
 }
 
 // Secondary channel plugins the main session co-listens on, read from .env
@@ -2071,7 +2071,7 @@ export function startChannelPluginMonitor(): NodeJS.Timeout | null {
         }
         continue
       }
-      // No bot token: channels.sh started the main session without a channel plugin, so there is nothing to find or repair.
+      // Channel dropped: channels.sh started the main session without a channel plugin, so there is nothing to find or repair.
       // (A session that is gone altogether is still recreated above.)
       if (t.isMainAgent && !mainChannelConfigured()) continue
       const liveness = probeChannelPluginLiveness(claudePid, t.provider, t.agentName)

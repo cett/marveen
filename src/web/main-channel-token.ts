@@ -1,7 +1,7 @@
-// Does the main agent have a channel at all? The same rule as scripts/channel-token.sh (sourced by channels.sh and the
-// installers): without a bot token channels.sh starts the main session with no channel plugin, so there is no plugin whose
-// absence could be repaired.
-import { readFileSync } from 'node:fs'
+// Was the main agent started without its channel? The same rule as scripts/channel-token.sh (sourced by channels.sh and the
+// installers): only a first install that ended without a bot token (marker store/.no-channel) and still has none runs with
+// no channel plugin, so there is no plugin whose absence could be repaired.
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -34,4 +34,9 @@ export function mainChannelTokenPresent({ provider, installDir, home = homedir()
     join(installDir, '.claude', 'channels', provider, '.env'),
     join(installDir, '.env'),
   ].some((path) => line.test(read(path)))
+}
+
+/** main_channel_dropped of the shell rule, without its marker removal: channels.sh owns the marker. */
+export function mainChannelDropped(input: MainChannelTokenInput): boolean {
+  return existsSync(join(input.installDir, 'store', '.no-channel')) && !mainChannelTokenPresent(input)
 }

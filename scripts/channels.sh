@@ -256,16 +256,17 @@ for _p in $CHANNEL_PLUGINS_EXTRA; do
 done
 unset _p
 
-# No bot token = no channel. The main agent still gets its session (scheduled tasks and the dashboard talk to it), but
-# without --channels: a plugin that cannot log in never comes up, and the watchdog below would restart the service over and
-# over. The wait loop notices a token added later and starts over with the channel. Extra channel plugins keep the old path.
+# A first install without a bot token = no channel (the rule and its marker: scripts/channel-token.sh). The main agent still
+# gets its session (scheduled tasks and the dashboard talk to it), but without --channels: a plugin that cannot log in never
+# comes up, and the watchdog below would restart the service over and over. The wait loop notices a token added later and
+# starts over with the channel. Extra channel plugins keep the old path.
 . "$INSTALL_DIR/scripts/channel-token.sh"
 CHANNEL_CONFIGURED=1
 CHANNEL_ARGS="--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
-if [ -z "$EXTRA_CHANNELS" ] && ! main_channel_token_present "$INSTALL_DIR" "$CHANNEL_PROVIDER"; then
+if [ -z "$EXTRA_CHANNELS" ] && main_channel_dropped "$INSTALL_DIR" "$CHANNEL_PROVIDER"; then
   CHANNEL_CONFIGURED=0
   CHANNEL_ARGS=""
-  echo "channels.sh: no $CHANNEL_PROVIDER bot token -- the main agent session starts WITHOUT a channel; add the token (dashboard, or ~/.claude/channels/$CHANNEL_PROVIDER/.env) and it connects by itself" >&2
+  echo "channels.sh: no $CHANNEL_PROVIDER bot token -- the main agent session starts WITHOUT a channel; add the token (dashboard, or ~/.claude/channels/$CHANNEL_PROVIDER/.env) and it connects by itself (token kept elsewhere: delete store/.no-channel)" >&2
 fi
 
 # ROOT-CAUSE NOTE (kali-linux WSL, claude-code 2.1.152, 2026-05-27):
@@ -851,8 +852,8 @@ while $TMUX has-session -t "$SESSION" 2>/dev/null; do
     # No plugin to watch. The keep-alive file is kept fresh so that no staleness watchdog restarts a session that has no
     # channel to be deaf on.
     touch "$INSTALL_DIR/store/.channel-keepalive"
-    if main_channel_token_present "$INSTALL_DIR" "$CHANNEL_PROVIDER"; then
-      echo "channels.sh: a $CHANNEL_PROVIDER bot token appeared -- restarting the main session with the channel" >&2
+    if ! main_channel_dropped "$INSTALL_DIR" "$CHANNEL_PROVIDER"; then
+      echo "channels.sh: a $CHANNEL_PROVIDER bot token appeared (or store/.no-channel was deleted) -- restarting the main session with the channel" >&2
       $TMUX kill-session -t "$SESSION" 2>/dev/null || true
       exec /bin/bash "$INSTALL_DIR/scripts/channels.sh"
     fi

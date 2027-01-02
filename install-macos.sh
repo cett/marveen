@@ -13,6 +13,9 @@ BLUE='\033[0;34m'
 NC='\033[0m'
 
 INSTALL_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Read before anything writes .env: only an install without one may ever be marked as channel-less (scripts/channel-token.sh).
+FIRST_INSTALL=0
+[ -f "$INSTALL_DIR/.env" ] || FIRST_INSTALL=1
 
 # CLI flag parsing -- runs before the interactive wizard.
 # WEB_PORT can also be set as an env var (env var wins if --port is not given).
@@ -1416,8 +1419,9 @@ echo -e "  ${GREEN}✓${NC} $(_t macos.launchagents_created)"
 
 # Without a bot token the channels unit runs the main agent with no channel: never report that as a working bridge.
 . "$INSTALL_DIR/scripts/channel-token.sh"
+main_channel_mark_first_install "$INSTALL_DIR" "$CHANNEL_PROVIDER" "$FIRST_INSTALL"
 CHANNEL_STATE=ok
-main_channel_token_present "$INSTALL_DIR" "$CHANNEL_PROVIDER" || CHANNEL_STATE=none
+if main_channel_dropped "$INSTALL_DIR" "$CHANNEL_PROVIDER"; then CHANNEL_STATE=none; fi
 
 # The remedy for a unit that is not running. A function because the closing
 # summary repeats it word for word: whoever reads only the end of the run must

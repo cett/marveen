@@ -11,6 +11,13 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: 599467eb6847b0ed33b4e27dc58b2a514efe1575 -->
 
+### Fresh installs
+
+- The installers issue the access tokens of the main agent and the operator, so a new install has a login link, and they warn when the backup password file is missing.
+- A first install without a bot token runs the main agent without a channel instead of restarting the service over and over; it connects once a token is added. Existing installs are not affected.
+- Linux: the morning timer is started, not only enabled, and `zstd` is installed with the other prerequisites.
+- Linux: an installer run from outside the repository clones into `~/fleetward`, and does not take over a checkout under another name.
+
 ### Changed
 
 - **[API]** Backup archives are named `fleet-archive-<stamp>`. The backups endpoints list, verify and delete both the new and the older `claudeclaw-<stamp>` archives.

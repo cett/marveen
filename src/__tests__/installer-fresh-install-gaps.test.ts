@@ -120,6 +120,22 @@ describe('both installers call the two steps', () => {
     expect(tokens).toBeLessThan(text.indexOf('npm run --silent dashboard-url'))
     expect(text.indexOf('\ninstaller_backup_passfile_notice "$INSTALL_DIR"')).toBeGreaterThan(text.indexOf('npm run --silent dashboard-url'))
   })
+
+  it.each([['install-linux.sh', LINUX], ['install-macos.sh', MACOS]])('%s: only an install that had no .env can be marked channel-less', (_name, text) => {
+    const capture = slice(text, '\nFIRST_INSTALL=0', '\n[ -f "$INSTALL_DIR/.env" ] || FIRST_INSTALL=1')
+    const read = () => run(`INSTALL_DIR="${dir}"${capture}\n[ -f "$INSTALL_DIR/.env" ] || FIRST_INSTALL=1\necho "$FIRST_INSTALL"`).out.trim()
+    expect(read()).toBe('1')
+    writeFileSync(join(dir, '.env'), '')
+    expect(read()).toBe('0')
+    // read before the installer writes .env, and used before the services start
+    const captured = text.indexOf('\nFIRST_INSTALL=0')
+    expect(captured).toBeLessThan(text.indexOf('installer_write_env "$INSTALL_DIR"'))
+    const marked = text.indexOf('\nmain_channel_mark_first_install "$INSTALL_DIR" "$CHANNEL_PROVIDER" "$FIRST_INSTALL"')
+    expect(marked).toBeGreaterThan(captured)
+    expect(marked).toBeLessThan(text.indexOf('\nif main_channel_dropped "$INSTALL_DIR" "$CHANNEL_PROVIDER"; then CHANNEL_STATE=none; fi'))
+    const start = text.includes('systemctl --user start "${DASH_UNIT}"') ? 'systemctl --user start "${DASH_UNIT}"' : 'start_launchd_unit "$CHANNELS_PLIST"'
+    expect(marked).toBeLessThan(text.indexOf(start))
+  })
 })
 
 describe('install-linux.sh', () => {
@@ -150,7 +166,8 @@ describe('install-linux.sh', () => {
     const add = () => run([`warn() { :; }`, fn, `ensure_block_in_rc '${marker}' '${head}'`].join('\n'))
     const rc = join(dir, '.bashrc')
 
-    writeFileSync(rc, '# marveen-user-bus: XDG_RUNTIME_DIR + DBUS headless szerveren\n')
+    // any earlier prefix: the marker is the part after it
+    writeFileSync(rc, '# earlier-user-bus: XDG_RUNTIME_DIR + DBUS headless szerveren\n')
     add()
     expect(readFileSync(rc, 'utf-8')).not.toContain('fleet-user-bus')
 
@@ -161,23 +178,25 @@ describe('install-linux.sh', () => {
   })
 
   describe('the bootstrap target directory', () => {
+    const choice = () => slice(LINUX, '  TARGET_DIR="$HOME/', '  if [ -f "$TARGET_DIR/package.json" ]; then')
     const target = (existing: string[]) => {
       for (const name of existing) {
         mkdirSync(join(dir, name), { recursive: true })
         writeFileSync(join(dir, name, 'package.json'), '{}')
       }
-      const block = slice(LINUX, '  TARGET_DIR="$HOME/', '  if [ -f "$TARGET_DIR/package.json" ]; then')
-      return run(`${block}\necho "$TARGET_DIR"`).out.trim()
+      return run(`${choice()}\necho "$TARGET_DIR"`).out.trim()
     }
 
     it('a new bootstrap clones into ~/fleetward', () => {
       expect(target([])).toBe(join(dir, 'fleetward'))
     })
     it('a checkout under another name is not taken over', () => {
-      expect(target(['marveen'])).toBe(join(dir, 'fleetward'))
+      expect(target(['other-checkout'])).toBe(join(dir, 'fleetward'))
+      // one assignment only: a fallback to any other name would have to add a second one
+      expect(choice().match(/TARGET_DIR=/g)).toHaveLength(1)
     })
     it('an existing ~/fleetward checkout is the target', () => {
-      expect(target(['marveen', 'fleetward'])).toBe(join(dir, 'fleetward'))
+      expect(target(['other-checkout', 'fleetward'])).toBe(join(dir, 'fleetward'))
     })
   })
 })
