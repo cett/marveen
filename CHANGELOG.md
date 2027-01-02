@@ -25,6 +25,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 - **[API]** Backup archives are named `fleet-archive-<stamp>`. The backups endpoints list, verify and delete both the new and the older `claudeclaw-<stamp>` archives.
 - A new install seeds three egress hosts instead of a long list; the operator adds the rest. Existing databases are not changed.
 - **[API]** A pending skill proposal that the live skill has moved past (its text, description or companion files changed, or the skill was revoked or deleted) is closed automatically, in the same write that outran it: it is marked expired with the reason, its text is kept, and its submitting agent gets a notice asking for a resubmission when the change is still wanted (no notice when the skill was revoked or deleted). The pending list marks such a proposal as outdated, and it can only be rejected, not activated.
+- **[API]** The recipient of the automatic done-card notice is the vault entry `done-notice-recipient`, no longer a constant in the code. `POST` / `DELETE /api/vault` accept this id only from a global admin logged in to the dashboard while `APPROVAL_HUMAN_ONLY_ENFORCE` is on; `GET`, bindings, allowlist and scan import refuse it for everyone, and the fleet export and import leave it out. After the upgrade the notifier is off (`DONE_NOTICE_OFF_NO_RECIPIENT`) until the owner saves the entry on the Vault page.
 
 ### The changelog starts here
 

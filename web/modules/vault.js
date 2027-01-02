@@ -735,6 +735,22 @@ export async function loadVaultPage() {
   } catch { /* ignore */ }
 }
 
+// Reads one value for Show / Edit; a read that gives none says why. A write-only entry (code write_only_value, the
+// done-notice recipient) is never served: it can only be saved again.
+async function readVaultValue(id) {
+  const res = await fetch(`/api/vault/${encodeURIComponent(id)}`)
+  const data = await res.json().catch(() => ({}))
+  if (data.code === 'write_only_value') {
+    showToast(t('vault.value_write_only'))
+    return { writeOnly: true }
+  }
+  if (!res.ok) {
+    showToast(getErrorMessage(data, String(res.status)))
+    return {}
+  }
+  return { value: data.value }
+}
+
 function renderVaultGrid(secrets) {
   const list = document.getElementById('vaultPageList')
   const empty = document.getElementById('vaultPageEmpty')
@@ -761,12 +777,11 @@ function renderVaultGrid(secrets) {
       const card = btn.closest('.vault-card')
       const existing = card.querySelector('.vault-card-value')
       if (existing) { existing.remove(); btn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg> ${t('vault.btn.show')}`; return }
-      const res = await fetch(`/api/vault/${encodeURIComponent(id)}`)
-      const data = await res.json()
-      if (data.value) {
+      const { value } = await readVaultValue(id)
+      if (value) {
         const valEl = document.createElement('div')
         valEl.className = 'vault-card-value'
-        valEl.textContent = data.value
+        valEl.textContent = value
         card.appendChild(valEl)
         btn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg> ${t('vault.btn.hide')}`
       }
@@ -780,12 +795,12 @@ function renderVaultGrid(secrets) {
       const existing = card.querySelector('.vault-card-edit-form')
       if (existing) { existing.remove(); return }
       card.querySelector('.vault-card-value')?.remove()
-      const res = await fetch(`/api/vault/${encodeURIComponent(id)}`)
-      const data = await res.json()
-      if (!data.value) return
+      const { value, writeOnly } = await readVaultValue(id)
+      // A write-only entry still gets the form, empty: saving a new value is all that can be done with it.
+      if (!value && !writeOnly) return
       const form = document.createElement('div')
       form.className = 'vault-card-edit-form'
-      form.innerHTML = `<input type="password" class="input vault-edit-value" value="${escapeHtml(data.value)}" style="font-size:13px;margin-bottom:6px"><button class="btn vault-edit-save" data-variant="primary" data-size="compact" >${t('vault.btn.save')}</button> <button class="btn vault-edit-cancel" data-variant="secondary" data-size="compact" >${t('vault.btn.cancel')}</button>`
+      form.innerHTML = `<input type="password" class="input vault-edit-value" value="${escapeHtml(value ?? '')}" style="font-size:13px;margin-bottom:6px"><button class="btn vault-edit-save" data-variant="primary" data-size="compact" >${t('vault.btn.save')}</button> <button class="btn vault-edit-cancel" data-variant="secondary" data-size="compact" >${t('vault.btn.cancel')}</button>`
       card.appendChild(form)
       const input = form.querySelector('.vault-edit-value')
       input.focus()
@@ -865,15 +880,27 @@ function renderVaultGrid(secrets) {
     const tenant_id = (tenantRow && !tenantRow.hidden)
       ? (document.getElementById('vaultAddTenantSelect')?.value || undefined)
       : (_vaultTenantGetter?.() || undefined)
-    await fetch('/api/vault', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, label, value, tenant_id }),
-    })
+    // A refused or failed save keeps the panel and what was typed, and says why.
+    try {
+      const res = await fetch('/api/vault', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, label, value, tenant_id }),
+      })
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}))
+        showToast(`${t('vault.toast.save_error')}: ${getErrorMessage(e, String(res.status))}`)
+        return
+      }
+    } catch {
+      showToast(t('vault.toast.save_error'))
+      return
+    } finally {
+      addBtn.disabled = false
+    }
     document.getElementById('vaultPageIdInput').value = ''
     document.getElementById('vaultPageLabelInput').value = ''
     document.getElementById('vaultPageValueInput').value = ''
-    addBtn.disabled = false
     panel.hidden = true
     loadVaultPage()
     loadVault()

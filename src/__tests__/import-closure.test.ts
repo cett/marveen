@@ -49,6 +49,7 @@ const LEAVES = [
   'scripts/vault-http-header-helper.mjs',
   'scripts/vault-materialize.mjs',
   'scripts/vault-resolve.mjs',
+  'scripts/done-notice-recipient.mjs',
   'scripts/vault-inject-http-mcp.mjs',
 ]
 

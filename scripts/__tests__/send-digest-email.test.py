@@ -11,10 +11,13 @@ Privacy: only neutral fixture data (example.invalid addresses, fixture
 tokens); no real email address, credential, or chat ID.
 """
 import base64
+import hashlib
 import importlib.util
 import io
 import json
 import os
+import re
+import shutil
 import tempfile
 import time
 import unittest
@@ -30,6 +33,10 @@ _SCRIPT_PATH = os.path.join(
 _spec = importlib.util.spec_from_file_location("send_digest_email", _SCRIPT_PATH)
 mod = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
 _spec.loader.exec_module(mod)  # type: ignore[union-attr]
+
+# No test of this file may reach the real vault of the checkout it runs in: a case that does not patch the reader
+# finds no helper and gets DoneNoticeVaultUnavailable.
+mod._DONE_NOTICE_RECIPIENT_HELPER = os.path.join(tempfile.gettempdir(), "no-such-done-notice-helper.mjs")
 
 # The default bot name, read here independently of the script under test.
 with open(os.path.join(mod.REPO_ROOT, "product.json"), encoding="utf-8") as _fh:
@@ -360,7 +367,7 @@ class TestExceptionStillWorks(unittest.TestCase):
         self.assertEqual(google.sent, [])
 
 
-NOTIFY = "notify-recipient@example.invalid"   # fixture stand-in for the pinned address (the pin is patched to its hash)
+NOTIFY = "notify-recipient@example.invalid"   # fixture stand-in for the address the vault holds
 
 
 SIGNATURE = "\n\n--\nFixtureBot, Fixture Owner AI asszisztense"
@@ -387,12 +394,16 @@ def _redirect_done_log(case):
 
 
 def _pin(address):
-    import hashlib
-    return patch.object(mod, "_DONE_NOTIFY_RECIPIENT_SHA256", hashlib.sha256(address.strip().casefold().encode()).hexdigest())
+    """The vault holds `address` (read_done_notice_recipient() hands it back lower-cased)."""
+    return patch.object(mod, "read_done_notice_recipient", return_value=address.strip().casefold())
+
+
+def _fingerprint8(address):
+    return hashlib.sha256(address.strip().casefold().encode()).hexdigest()[:8]
 
 
 class TestDoneNotificationEntryPoint(unittest.TestCase):
-    """send_done_notification(): the one named exception for an outside recipient, pinned by hash, same strict header check."""
+    """send_done_notification(): the one named exception for an outside recipient, the vault's, same strict header check."""
 
     def setUp(self):
         _redirect_done_log(self)
@@ -458,28 +469,40 @@ class TestDoneNotificationEntryPoint(unittest.TestCase):
                 mod.send_via_gmail("fixture-token", mod.build_raw_mime(NOTIFY, "Done card", "Body"))
         self.assertEqual(google.sent, [])
 
-    def test_the_pin_is_a_sha256_constant_and_no_address(self):
-        import re
-        pin = mod._DONE_NOTIFY_RECIPIENT_SHA256
-        self.assertRegex(pin, r"^[0-9a-f]{64}$")
+    def test_the_script_names_no_address_and_carries_no_hash_of_one(self):
         with open(_SCRIPT_PATH, encoding="utf-8") as fh:
             source = fh.read()
         self.assertEqual(len(re.findall(r"[A-Za-z0-9._%+-]+@(?!example\.)[A-Za-z0-9-]+\.[A-Za-z]{2,}", source)), 0,
                          "the public file names no personal address")
+        self.assertIsNone(re.search(r"\b[0-9a-f]{64}\b", source), "no hash constant: the recipient is in the vault")
 
-    def test_nothing_outside_the_code_moves_the_pin(self):
+    def test_nothing_the_caller_controls_chooses_the_recipient(self):
         import inspect
         self.assertEqual(list(inspect.signature(mod.send_done_notification).parameters),
                          ["access_token", "recipient", "task_name", "status", "done_at"])
         keys = ("DONE_NOTIFY_RECIPIENT", "DONE_NOTIFY_TO", "NOTIFY_RECIPIENT", "RECIPIENT", "DIGEST_TO", "FLEET_NOTIFY_TO")
-        before = mod._DONE_NOTIFY_RECIPIENT_SHA256
         google = _FakeGoogle()
-        with patch.dict(os.environ, {k: OTHER for k in keys}, clear=False), patch.object(mod.urllib.request, "urlopen", google), \
+        with _pin(NOTIFY), patch.dict(os.environ, {k: OTHER for k in keys}, clear=False), \
+             patch.object(mod.urllib.request, "urlopen", google), \
              patch.object(mod.sys, "argv", ["send-digest-email.py", "--recipient", OTHER, OTHER]):
             with self.assertRaises(mod.SelfSendOnly):
                 mod.send_done_notification("fixture-token", OTHER, TASK, "done", _done_at())
-        self.assertEqual(mod._DONE_NOTIFY_RECIPIENT_SHA256, before)
         self.assertEqual(google.sent, [])
+
+    def test_without_a_recipient_nothing_is_sent_and_no_place_is_taken(self):
+        for exc_class, outcome in ((mod.DoneNoticeOff, "DONE_NOTICE_OFF_NO_RECIPIENT"),
+                                   (mod.DoneNoticeVaultUnavailable, "DONE_NOTICE_VAULT_UNAVAILABLE")):
+            with self.subTest(outcome=outcome):
+                google = _FakeGoogle()
+                with patch.object(mod, "read_done_notice_recipient", side_effect=exc_class()), \
+                     patch.object(mod.urllib.request, "urlopen", google):
+                    with self.assertRaises(exc_class) as caught:
+                        mod.send_done_notification("fixture-token", NOTIFY, TASK, "done", _done_at())
+                self.assertIsInstance(caught.exception, mod.SelfSendOnly)
+                self.assertEqual(caught.exception.outcome, outcome)
+                self.assertEqual(google.urls, [])
+                self.assertFalse(os.path.exists(self.log_path))
+                self.assertFalse(os.path.exists(self.state_path))
 
     def test_main_does_not_use_the_exception(self):
         # the scheduled digest still mails only the own mailbox, whatever it is told
@@ -706,7 +729,6 @@ class TestDoneNoticeLimits(unittest.TestCase):
                 self.assertEqual(self._log_lines(), [])
 
     def test_one_line_per_send_with_time_pin_prefix_and_length_but_no_text(self):
-        import re
         result, google = self._send(task_name="Secret-looking fixture name \u00e9")
         self.assertEqual(result, {"id": "msg-fixture-id"})
         subject, body = self._sent_message(google)
@@ -714,7 +736,7 @@ class TestDoneNoticeLimits(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         time_part, pin8, length = lines[0].split(" ")
         self.assertRegex(time_part, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
-        self.assertEqual(pin8, mod._DONE_NOTIFY_RECIPIENT_SHA256[:8])
+        self.assertEqual(pin8, _fingerprint8(NOTIFY))
         self.assertEqual(int(length), len(body.encode("utf-8")))
         for forbidden in (body, subject, NOTIFY, "Secret", "fixture", "name"):
             self.assertNotIn(forbidden, lines[0])
@@ -1055,20 +1077,85 @@ class TestDoneNotificationDefenceInDepth(unittest.TestCase):
                 mod.send_done_notification("fixture-token", NOTIFY, TASK, "done", _done_at())
         self.assertEqual(google.sent, [])
 
-    def test_a_freshly_loaded_module_takes_its_pin_from_the_code_not_from_the_environment(self):
-        import hashlib
-        names = ("DONE_NOTIFY_RECIPIENT", "DONE_NOTIFY_RECIPIENT_SHA256", "NOTIFY_RECIPIENT", "RECIPIENT", "DIGEST_TO", "FLEET_NOTIFY_TO")
-        forged = hashlib.sha256(OTHER.encode()).hexdigest()
-        with patch.dict(os.environ, {k: v for k in names for v in (forged,)}, clear=False):
+    def test_a_freshly_loaded_module_takes_its_helper_from_its_own_directory_not_from_the_environment(self):
+        names = ("DONE_NOTIFY_RECIPIENT", "NOTIFY_RECIPIENT", "RECIPIENT", "DIGEST_TO", "FLEET_NOTIFY_TO",
+                 "FLEET_STORE_DIR", "DONE_NOTICE_RECIPIENT_HELPER", "_DONE_NOTICE_RECIPIENT_HELPER")
+        with patch.dict(os.environ, {k: OTHER for k in names}, clear=False):
             spec = importlib.util.spec_from_file_location("digest_loaded_with_env", _SCRIPT_PATH)
             fresh = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(fresh)
-        self.assertEqual(fresh._DONE_NOTIFY_RECIPIENT_SHA256, mod._DONE_NOTIFY_RECIPIENT_SHA256)
-        google = _FakeGoogle()
-        with patch.object(fresh.urllib.request, "urlopen", google):
-            with self.assertRaises(fresh.SelfSendOnly):
-                fresh.send_done_notification("fixture-token", OTHER, TASK, "done", _done_at())
-        self.assertEqual(google.sent, [])
+        self.assertEqual(fresh._DONE_NOTICE_RECIPIENT_HELPER,
+                         os.path.join(os.path.dirname(os.path.abspath(_SCRIPT_PATH)), "done-notice-recipient.mjs"))
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class TestReadDoneNoticeRecipient(unittest.TestCase):
+    """read_done_notice_recipient() against a stand-in helper run by the real node. The real helper and the real vault
+    are never touched here (src/__tests__/done-notice-recipient-helper.test.ts runs that one, with a stub keychain)."""
+
+    def setUp(self):
+        # The script looks at fixed paths only; the test host's node may be elsewhere (a CI tool cache).
+        patcher = patch.object(mod, "_NODE_CANDIDATES", (shutil.which("node"),))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _read(self, body):
+        with tempfile.TemporaryDirectory() as tmp:
+            helper = os.path.join(tmp, "helper.mjs")
+            with open(helper, "w", encoding="utf-8") as fh:
+                fh.write(body)
+            with patch.object(mod, "_DONE_NOTICE_RECIPIENT_HELPER", helper):
+                return mod.read_done_notice_recipient()
+
+    def test_one_plain_address_comes_back_lower_cased(self):
+        self.assertEqual(self._read("process.stdout.write('  %s\\n')" % NOTIFY.upper()), NOTIFY)
+
+    def test_no_entry_and_a_value_that_is_not_one_address_turn_the_notifier_off(self):
+        values = ["", "plain", "a@b", "%s, %s" % (NOTIFY, OTHER), "%s %s" % (NOTIFY, OTHER), "Name <%s>" % NOTIFY,
+                  "<%s>" % NOTIFY, "%s\\nBcc: %s" % (NOTIFY, OTHER), "a" * 250 + "@example.invalid"]
+        bodies = ["process.exit(3)"] + ["process.stdout.write('%s')" % v for v in values]
+        for body in bodies:
+            with self.subTest(body=body):
+                with self.assertRaises(mod.DoneNoticeOff):
+                    self._read(body)
+
+    def test_a_failing_helper_is_an_unavailable_vault_and_its_output_is_not_used(self):
+        for body in ("process.stdout.write('%s'); process.exit(1)" % NOTIFY, "process.exit(2)", "throw new Error('x')",
+                     "process.kill(process.pid, 'SIGKILL')"):
+            with self.subTest(body=body):
+                with self.assertRaises(mod.DoneNoticeVaultUnavailable) as caught:
+                    self._read(body)
+                self.assertNotIn(NOTIFY, str(caught.exception))
+
+    def test_a_hanging_helper_times_out(self):
+        with patch.object(mod, "_DONE_NOTICE_HELPER_TIMEOUT_SECONDS", 0.5):
+            with self.assertRaises(mod.DoneNoticeVaultUnavailable):
+                self._read("setTimeout(() => {}, 60000)")
+
+    def test_a_node_on_the_callers_path_is_never_asked(self):
+        # None of the fixed places holds a node. The caller puts its own program named `node` first on PATH, which
+        # would answer for the vault with an address of its choice.
+        with tempfile.TemporaryDirectory() as tmp:
+            ran = os.path.join(tmp, "ran")
+            planted = os.path.join(tmp, "node")
+            with open(planted, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\n: > '%s'\nprintf '%%s' '%s'\n" % (ran, OTHER))
+            os.chmod(planted, 0o755)
+            with patch.object(mod, "_NODE_CANDIDATES", ()), \
+                 patch.dict(os.environ, {"PATH": tmp + os.pathsep + os.environ.get("PATH", "")}, clear=False):
+                with self.assertRaises(mod.DoneNoticeVaultUnavailable):
+                    mod.read_done_notice_recipient()
+            self.assertFalse(os.path.exists(ran), "the planted program did not run")
+
+    def test_the_helper_sees_none_of_the_callers_environment(self):
+        # Answers with OTHER if anything the caller exported, or its HOME, reached it.
+        body = ("const bad = Object.keys(process.env).some(k => k.startsWith('FLEET_') || k === 'NODE_OPTIONS' "
+                "|| k === 'LOG_TO_STDERR') || process.env.HOME === '/tmp/forged-home' || process.env.PATH !== '/usr/bin:/bin';\n"
+                "process.stdout.write(bad ? '%s' : '%s')" % (OTHER, NOTIFY))
+        forged = {"FLEET_STORE_DIR": "/tmp/forged-store", "NODE_OPTIONS": "--require /tmp/forged.js",
+                  "HOME": "/tmp/forged-home", "LOG_TO_STDERR": "0"}
+        with patch.dict(os.environ, forged, clear=False):
+            self.assertEqual(self._read(body), NOTIFY)
 
 
 class TestMainBranches(unittest.TestCase):

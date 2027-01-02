@@ -4,6 +4,7 @@ import { randomBytes, createCipheriv, createDecipheriv, scryptSync } from 'node:
 import { STORE_DIR } from '../paths.js'
 import { atomicWriteFileSync } from './atomic-write.js'
 import { isKeychainAvailable, keychainStore, keychainRetrieveStatus } from './keychain.js'
+import { DONE_NOTICE_RECIPIENT_ID, isDoneNoticeRecipientId } from './vault-reserved.js'
 import { logger } from '../logger.js'
 
 // Under STORE_DIR (FLEET_STORE_DIR when set, PROJECT_ROOT/store otherwise), like every other store file,
@@ -217,6 +218,12 @@ export function listSecrets(): Array<{ id: string, label: string, tenant_id: str
 // getSecretsForEnv) calls these without a tenantId, which resolves to
 // 'default' -- they only ever touch fleet-level secrets, never a tenant's.
 export function setSecret(id: string, label: string, value: string, tenantId: string = DEFAULT_TENANT): void {
+  // The reserved id has one writer, setDoneNoticeRecipient() below (vault-reserved.ts).
+  if (isDoneNoticeRecipientId(id)) throw new ReservedSecretError(id)
+  writeSecret(id, label, value, tenantId)
+}
+
+function writeSecret(id: string, label: string, value: string, tenantId: string): void {
   const store = readVault()
   const now = new Date().toISOString()
   const idx = store.entries.findIndex(e => e.id === id && e.tenant_id === tenantId)
@@ -231,13 +238,66 @@ export function setSecret(id: string, label: string, value: string, tenantId: st
 }
 
 export function getSecret(id: string, tenantId: string = DEFAULT_TENANT): string | null {
+  // Every generic reader comes through here (the value route, bindings, the resolver scripts, a provider key id, an
+  // import source's token ref): for the reserved id they all get "not there", and nothing is decrypted.
+  if (isDoneNoticeRecipientId(id)) {
+    logger.warn({ vaultSecretId: id }, 'vault: generic read of a reserved secret refused')
+    return null
+  }
   const store = readVault()
   const entry = store.entries.find(e => e.id === id && e.tenant_id === tenantId)
   if (!entry) return null
   return decrypt(entry.encrypted)
 }
 
+// Thrown by the generic writers for a reserved id (vault-reserved.ts). The message names the id, never a value.
+export class ReservedSecretError extends Error {
+  constructor(id: string) {
+    super(`vault: "${id}" is reserved; only a person logged in to the dashboard writes or deletes it`)
+    this.name = 'ReservedSecretError'
+  }
+}
+
+/**
+ * The dedicated reader of the done-notice recipient: this one id of the default tenant, nothing else. Used by
+ * scripts/done-notice-recipient.mjs (the sender) and the change detection. null = no entry. Throws VaultKeyError (or
+ * the decryption error) when the vault cannot be read: unlike readVault(), a broken vault.json is not "empty" here.
+ */
+export function readDoneNoticeRecipient(): string | null {
+  const entry = loadVaultEntriesForKeyCheck()
+    .find(e => e.id === DONE_NOTICE_RECIPIENT_ID && (e.tenant_id ?? DEFAULT_TENANT) === DEFAULT_TENANT)
+  return entry ? decrypt(entry.encrypted) : null
+}
+
+/**
+ * For the fleet import, which replaces the key and vault.json as a whole: does the incoming master key open a value
+ * that is stored here now? Touches neither the Keychain nor any file.
+ */
+export function vaultKeyOpens(vaultKey: string, encrypted: string): boolean {
+  try {
+    decryptWithKey(Buffer.from(vaultKey, 'base64'), encrypted)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The only writer of the reserved id. The caller (the dashboard route) has already required a signed-in admin. */
+export function setDoneNoticeRecipient(address: string): void {
+  writeSecret(DONE_NOTICE_RECIPIENT_ID, DONE_NOTICE_RECIPIENT_ID, address, DEFAULT_TENANT)
+}
+
 export function deleteSecret(id: string, tenantId: string = DEFAULT_TENANT): boolean {
+  if (isDoneNoticeRecipientId(id)) throw new ReservedSecretError(id)
+  return removeSecret(id, tenantId)
+}
+
+/** The only delete of the reserved id, with the same precondition as setDoneNoticeRecipient(). */
+export function deleteDoneNoticeRecipient(tenantId: string = DEFAULT_TENANT): boolean {
+  return removeSecret(DONE_NOTICE_RECIPIENT_ID, tenantId)
+}
+
+function removeSecret(id: string, tenantId: string): boolean {
   const store = readVault()
   const before = store.entries.length
   store.entries = store.entries.filter(e => !(e.id === id && e.tenant_id === tenantId))

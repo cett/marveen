@@ -32,6 +32,7 @@ import { renameSharedCredentialsIfSafe, fleetTokenBootPass } from './web/claude-
 import { startWebServer } from './web.js'
 import { startRbacModeRefresh } from './web/rbac-mode.js'
 import { runBootImportLeftoverScan } from './web/fleet-import-leftovers.js'
+import { startDoneNoticeRecipientWatch } from './web/done-notice-recipient-watch.js'
 import { warnTenantlessWriteRoleUsers } from './web/tenantless-user-check.js'
 import { logger } from './logger.js'
 import { startInviteMonitor, stopInviteMonitor } from './web/channel-invites.js'
@@ -426,6 +427,7 @@ let decayInterval: NodeJS.Timeout | null = null
 let digestTimer: NodeJS.Timeout | null = null
 let digestInterval: NodeJS.Timeout | null = null
 let scheduledRunSnapshotSweepInterval: NodeJS.Timeout | null = null
+let doneNoticeRecipientInterval: NodeJS.Timeout | null = null
 let webServer: HttpServer | null = null
 let shuttingDown = false
 let exitCode = 0
@@ -448,6 +450,7 @@ const shutdown = (signal?: string): void => {
     if (digestTimer) clearTimeout(digestTimer)
     if (digestInterval) clearInterval(digestInterval)
     if (scheduledRunSnapshotSweepInterval) clearInterval(scheduledRunSnapshotSweepInterval)
+    if (doneNoticeRecipientInterval) clearInterval(doneNoticeRecipientInterval)
     // Armed before anything awaits: a flush that hangs must not keep the process from exiting.
     const hardKill = setTimeout(() => {
       logger.warn({ timeoutMs: SHUTDOWN_HARD_KILL_MS }, 'Graceful shutdown timeout, hard exit')
@@ -607,6 +610,9 @@ async function main(): Promise<void> {
   sweepScheduledRunSnapshots()
   scheduledRunSnapshotSweepInterval = setInterval(() => sweepScheduledRunSnapshots(), 60 * 60 * 1000)
   logger.info('Memoria leepulesi ciklus beallitva (24 oras)')
+
+  // The done-notice recipient in the vault against what the owner saved on the dashboard: now and hourly.
+  doneNoticeRecipientInterval = startDoneNoticeRecipientWatch()
 
   // Daily digest at 23:00. Timer handles kept so shutdown can drop them.
   function scheduleDailyDigest() {

@@ -1473,6 +1473,7 @@ window._i18n.hu = {
   'vault.empty':                 'Nincs tárolt titkos kulcs',
   'vault.loading':               'Betöltés...',
   'vault.toast.save_error':      'Hiba a mentés során',
+  'vault.value_write_only':      'Ez az érték nem olvasható vissza, csak újra menthető.',
   'vault.toast.delete_error':    'Hiba a törlés során',
   'vault.confirm.delete':        'Törlöd ezt a titkos kulcsot?',
   'vault.btn.show':              'Mutat',
