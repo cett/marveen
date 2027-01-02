@@ -22,7 +22,6 @@
     "test:pg": "vitest run --config vitest.pg.config.ts",
     "test:pg:local": "bash scripts/pg-test-cluster.sh run -- vitest run --config vitest.pg.config.ts",
     "pg-test-cluster": "bash scripts/pg-test-cluster.sh",
-    "pg-catalog-compare": "tsx scripts/pg-catalog-compare.ts",
     "test:local": "bash scripts/pg-test-cluster.sh run -- vitest run",
     "test:app-role": "vitest run --config vitest.pg-app-role.config.ts",
     "coverage": "vitest run --coverage",
