@@ -11,6 +11,10 @@ Extract a version for release: `npm run release-notes -- <version>`
 
 <!-- changelog-auto-sha: 599467eb6847b0ed33b4e27dc58b2a514efe1575 -->
 
+### Changed
+
+- **[API]** Backup archives are named `fleet-archive-<stamp>`. The backups endpoints list, verify and delete both the new and the older `claudeclaw-<stamp>` archives.
+
 ### The changelog starts here
 
 Earlier entries are in the git history of this file.
