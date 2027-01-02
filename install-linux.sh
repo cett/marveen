@@ -329,8 +329,7 @@ ok "unzip" $(unzip -v | awk 'NR==1 {print $2}')
 if [ ! -f "$INSTALL_DIR/package.json" ]; then
   warn "A telepito a repon kivulrol fut (nincs package.json itt: $INSTALL_DIR)."
   TARGET_DIR="$HOME/fleetward"
-  # A checkout an earlier bootstrap made under the old name is reused: a second clone beside it would be a second install.
-  [ ! -f "$TARGET_DIR/package.json" ] && [ -f "$HOME/marveen/package.json" ] && TARGET_DIR="$HOME/marveen"
+  # Only this directory is reused. A checkout under any other name may belong to another install, and it would be pulled and executed.
   if [ -f "$TARGET_DIR/package.json" ]; then
     ok "Meglevo checkout: $TARGET_DIR -- frissites..."
     git -C "$TARGET_DIR" pull --ff-only 2>/dev/null || warn "git pull kihagyva (helyi valtozasok lehetnek)."

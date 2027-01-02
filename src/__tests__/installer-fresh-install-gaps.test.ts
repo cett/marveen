@@ -173,10 +173,10 @@ describe('install-linux.sh', () => {
     it('a new bootstrap clones into ~/fleetward', () => {
       expect(target([])).toBe(join(dir, 'fleetward'))
     })
-    it('an earlier ~/marveen checkout is reused', () => {
-      expect(target(['marveen'])).toBe(join(dir, 'marveen'))
+    it('a checkout under another name is not taken over', () => {
+      expect(target(['marveen'])).toBe(join(dir, 'fleetward'))
     })
-    it('~/fleetward wins when both exist', () => {
+    it('an existing ~/fleetward checkout is the target', () => {
       expect(target(['marveen', 'fleetward'])).toBe(join(dir, 'fleetward'))
     })
   })
