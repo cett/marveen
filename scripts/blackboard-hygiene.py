@@ -29,7 +29,7 @@ a lagging agent and is counted and escalated the same way. Rows of the three
 cases are disjoint (blocked vs active/stale, active pane vs idle), so an agent
 still gets at most one message per round.
 
-The coordinator (MAIN_AGENT_ID: env, then .env, then the same "marveen"
+The coordinator (MAIN_AGENT_ID: env, then .env, then the same "fleetward"
 fallback src/config.ts uses) is never nudged.
 
 Three guards keep an idle agent from being flagged for its own maintenance
@@ -87,9 +87,9 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 
 def _web_port():
-    """Dashboard port: MARVEEN_WEB_PORT, WEB_PORT, REPO_ROOT/.env (parsed, never sourced), then 3420
+    """Dashboard port: FLEET_WEB_PORT, WEB_PORT, REPO_ROOT/.env (parsed, never sourced), then 3420
     (the same chain as scripts/agent-api.sh)."""
-    port = os.environ.get("MARVEEN_WEB_PORT") or os.environ.get("WEB_PORT")
+    port = os.environ.get("FLEET_WEB_PORT") or os.environ.get("WEB_PORT")
     if not port:
         try:
             with open(os.path.join(REPO_ROOT, ".env"), encoding="utf-8") as f:
@@ -103,8 +103,8 @@ def _web_port():
     return port or "3420"
 
 
-DASHBOARD_BASE = os.environ.get("MARVEEN_DASHBOARD_BASE") or "http://localhost:%s" % _web_port()
-STORE_DIR = os.environ.get("MARVEEN_STORE_DIR") or os.path.join(REPO_ROOT, "store")
+DASHBOARD_BASE = os.environ.get("FLEET_DASHBOARD_BASE") or "http://localhost:%s" % _web_port()
+STORE_DIR = os.environ.get("FLEET_STORE_DIR") or os.path.join(REPO_ROOT, "store")
 
 sys.path.insert(0, os.path.join(SCRIPT_DIR, "hooks"))
 import agent_token  # noqa: E402
@@ -123,7 +123,7 @@ def _main_agent_id():
                     return val.strip().strip('"').strip("'")
     except OSError:
         pass
-    return "marveen"
+    return "fleetward"
 
 
 COORDINATOR = _main_agent_id()

@@ -231,9 +231,9 @@ function wireOnboarding(step) {
       try {
         // Guard against the boot race: the wizard can reach this branch before
         // /api/v1/main-agent resolves window._mainAgent. Until it does, mainAgentId()
-        // returns the literal 'marveen' FALLBACK, which IS a real agent id on
+        // returns the literal 'fleetward' FALLBACK, which IS a real agent id on
         // a default install but is NOT one wherever the main agent was renamed
-        // -- composing to it creates a phantom "marveen" thread that answers
+        // -- composing to it creates a phantom "fleetward" thread that answers
         // 404 here (no such agent dir), which the wizard rendered as "no
         // pending pairing" while the Channel view, which uses the real agent,
         // listed the very same request.

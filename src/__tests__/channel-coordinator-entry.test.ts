@@ -23,13 +23,13 @@ function runEntry(pgUrl: string): { status: number | null; output: string } {
   try {
     const env: Record<string, string | undefined> = {
       ...process.env,
-      MARVEEN_STORE_DIR: join(scratch, 'store'),
+      FLEET_STORE_DIR: join(scratch, 'store'),
       COORDINATOR_STATE_DIR: join(scratch, 'state'),
       CLAUDECLAW_ENV_DIR: join(scratch, 'envdir'),
       TELEGRAM_BOT_TOKEN: '',
     }
-    if (pgUrl === '') delete env['MARVEEN_PG_URL']
-    else env['MARVEEN_PG_URL'] = pgUrl
+    if (pgUrl === '') delete env['FLEET_PG_URL']
+    else env['FLEET_PG_URL'] = pgUrl
     const r = spawnSync(TSX, [join(ROOT, 'src/channel-coordinator.ts')], {
       cwd: ROOT,
       encoding: 'utf8',

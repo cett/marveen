@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // pg-probe: is this PostgreSQL URL well-formed, reachable, and ready for this install? Used by the installers (pg-installer-step.sh)
-// before the first start. The URL is read from the environment variable named by argv[2] (default MARVEEN_PROBE_URL), never
+// before the first start. The URL is read from the environment variable named by argv[2] (default FLEET_PROBE_URL), never
 // from a command-line argument, so the password stays out of `ps`.
 //
 // stdout, one line, machine-readable; the exit code says the same:
@@ -14,7 +14,7 @@
 // error code and the names of missing extensions are printed. The probe only reads: no DDL, no write.
 import pg from 'pg'
 
-const envName = process.argv[2] || 'MARVEEN_PROBE_URL'
+const envName = process.argv[2] || 'FLEET_PROBE_URL'
 const raw = (process.env[envName] || '').trim()
 
 function finish(line, code) {

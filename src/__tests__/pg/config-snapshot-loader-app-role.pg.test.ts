@@ -2,7 +2,7 @@
 // privileged-only, so the loader's read must run in a privileged context: without it the app role sees no row and every
 // stored setting is silently ignored. Setup writes through the admin pool (the superuser, as every test does); the read is
 // the loader's own, as the app role.
-// Runs through `npm run test:pg` (MARVEEN_PG_TEST_URL).
+// Runs through `npm run test:pg` (FLEET_PG_TEST_URL).
 import { describe, it, expect } from 'vitest'
 import pg from 'pg'
 import { createPgTestDb } from '../helpers/pg-test-db.js'

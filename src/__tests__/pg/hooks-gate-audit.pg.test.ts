@@ -1,4 +1,4 @@
-// POST /api/hooks/gate-audit on PostgreSQL, as the APP role (marveen_app: DML rights only, row-level security FORCEd), through the
+// POST /api/hooks/gate-audit on PostgreSQL, as the APP role (fleet_app: DML rights only, row-level security FORCEd), through the
 // real request opener (runAsRequest). What the SQLite cells (src/__tests__/hooks-gate-audit-route.test.ts) cannot show:
 //   - the NULL tenant of a hook row and the whole of gate_decision_counts are writable by a PRIVILEGED context only (class B and D2): the
 //     named system job `hook-gate-audit` does it as the app role, and the ORACLE cells show a tenant-scoped context does NOT, so the

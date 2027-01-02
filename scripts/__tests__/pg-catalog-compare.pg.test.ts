@@ -1,4 +1,4 @@
-// The catalog comparison on PostgreSQL (`npm run test:pg:local`, or MARVEEN_PG_TEST_URL on a throwaway server).
+// The catalog comparison on PostgreSQL (`npm run test:pg:local`, or FLEET_PG_TEST_URL on a throwaway server).
 //
 // Two databases get the whole migration chain applied (A and B: the same chain, applied twice, not copied). Then:
 //   - A = B: every section is the same, and no section is empty unless it is declared empty;
@@ -24,6 +24,8 @@ import { EXPECTED_EMPTY, SECTIONS, type CompareReport, type SectionName } from '
 import { adminQuery, cloneDb, createChainDb, dropAll, withDatabase } from './pg-catalog-compare.helpers.js'
 
 const ADMIN = pgTestUrl()
+// The chain against the chain has no differences to declare: the CLI cells read this empty map, not the shipped one.
+const EMPTY_MAP = fileURLToPath(new URL('./pg-catalog-compare.empty-map.json', import.meta.url))
 const REAL_PASSWORD = decodeURIComponent(new URL(ADMIN).password)
 const made: string[] = []
 // Roles made by the catalog-only cells (cluster-wide): dropped after the databases, so no grant of theirs is left behind.
@@ -133,14 +135,14 @@ describe('forward controls: something removed from B is red, and the report name
         JOIN pg_namespace n ON n.oid = c.relnamespace
         CROSS JOIN LATERAL aclexplode(c.relacl) AS a
        WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.privilege_type = 'SELECT'
-         AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'marveen_app')
+         AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'fleet_app')
        ORDER BY 1 LIMIT 1`)
-    await runOn(b, `REVOKE SELECT ON ${q(g!.t)} FROM marveen_app`)
+    await runOn(b, `REVOKE SELECT ON ${q(g!.t)} FROM fleet_app`)
     const c = await compareDatabases(at(A), at(b))
     expect(c.report.ok).toBe(false)
     const keys = onlyA(c.report, 'grants')
     expect(keys.length).toBe(1)
-    expect(keys[0]!.startsWith(`grant relation public.${g!.t} SELECT to marveen_app by`)).toBe(true)
+    expect(keys[0]!.startsWith(`grant relation public.${g!.t} SELECT to fleet_app by`)).toBe(true)
   })
 
   it('a column default dropped in B', async () => {
@@ -296,20 +298,21 @@ describe('partitions: a month boundary is no difference (rule P1)', () => {
 describe('function bodies (T1) and declared changes (T2)', () => {
   it('a function body changed in B is red, under the function name, on both sides', async () => {
     const b = await copyOfB('ctl-body')
-    await runOn(b, `CREATE OR REPLACE FUNCTION public.marveen_artifacts_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`)
+    await runOn(b, `CREATE OR REPLACE FUNCTION public.fleet_artifacts_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`)
     const c = await compareDatabases(at(A), at(b))
     expect(c.report.ok).toBe(false)
-    const name = 'function public.marveen_artifacts_updated_at()'
+    const name = 'function public.fleet_artifacts_updated_at()'
     expect(onlyA(c.report, 'functions').some((k) => k === name)).toBe(true)
     expect(onlyB(c.report, 'functions').some((k) => k === name)).toBe(true)
   })
 
-  it('a removed column default: red undeclared; green with the exact declaration (A value, B value)', async () => {
+  // The baseline has no default on memories.agent_id (option C), so the control ADDS one on B: A has none, B has one.
+  it('a column default that A does not have, added on B: red undeclared; green with the exact declaration (A value, B value)', async () => {
     const key = 'column public.memories.agent_id'
     const aRows = (await readDatabase(at(A))).reading.columns.filter((r) => r.key === key)
     expect(aRows.length).toBe(1)
     const b = await copyOfB('ctl-default-removed')
-    await runOn(b, 'ALTER TABLE public.memories ALTER COLUMN agent_id DROP DEFAULT')
+    await runOn(b, "ALTER TABLE public.memories ALTER COLUMN agent_id SET DEFAULT 'control-agent'")
     const bRows = (await readDatabase(at(b))).reading.columns.filter((r) => r.key === key)
     expect(bRows.length).toBe(1)
     expect(bRows[0]!.value).not.toBe(aRows[0]!.value)
@@ -353,11 +356,11 @@ describe('review round 1: sequence positions, time columns, renames, and the sec
 
   it('a renamed function on B is red without the declared rename, green with it (renames reach the function text)', async () => {
     const b = await copyOfB('ctl-rename')
-    await runOn(b, 'ALTER FUNCTION public.marveen_artifacts_updated_at() RENAME TO renamed_updated_fn')
+    await runOn(b, 'ALTER FUNCTION public.fleet_artifacts_updated_at() RENAME TO renamed_updated_fn')
     const undeclared = await compareDatabases(at(A), at(b))
     expect(undeclared.report.ok).toBe(false)
     const declared = await compareDatabases(at(A), at(b), {
-      renames: [{ section: '*', from: 'marveen_artifacts_updated_at', to: 'renamed_updated_fn', reason: 'control: function renamed on B' }],
+      renames: [{ section: '*', from: 'fleet_artifacts_updated_at', to: 'renamed_updated_fn', reason: 'control: function renamed on B' }],
     })
     expect(declared.report.problems).toEqual([])
     expect(declared.report.ok).toBe(true)
@@ -459,7 +462,8 @@ describe('reading and the command line', () => {
     expect(REAL_PASSWORD.length).toBeGreaterThan(0)
     const script = fileURLToPath(new URL('../pg-catalog-compare.ts', import.meta.url))
     const r = spawnSync('npx', ['tsx', script], {
-      env: { ...process.env, CATALOG_COMPARE_A_URL: at(A), CATALOG_COMPARE_B_URL: at(B) },
+      // an EMPTY map: this is the chain against the chain, and the shipped map declares differences that the chain does not have
+      env: { ...process.env, CATALOG_COMPARE_A_URL: at(A), CATALOG_COMPARE_B_URL: at(B), CATALOG_COMPARE_RENAMES: EMPTY_MAP },
       encoding: 'utf-8',
       timeout: 120_000,
     })
@@ -469,6 +473,80 @@ describe('reading and the command line', () => {
     expect(out).not.toContain(`:${REAL_PASSWORD}@`)
     expect(out).not.toContain(ADMIN)
   }, 120_000)
+})
+
+// The sequence-position switch (--ignore-sequence-positions) on real catalogs, both directions. OFF by default: a moved
+// position is red, in the library and on the command line. ON: the position is not compared, and the run names the sequence
+// on the side that moved it (A or B) and is not a full match (exit 3). A definition is still red with the switch on.
+describe('sequence-position switch on real catalogs: off by default, on lists the moved side', () => {
+  const movedSequence = async (): Promise<string> => {
+    const [seq] = await adminQuery<{ s: string }>(ADMIN, A, `
+      SELECT sequencename AS s FROM pg_sequences WHERE schemaname = 'public' AND last_value IS NOT NULL ORDER BY 1 LIMIT 1`)
+    expect(seq, 'a sequence that has been called on A').toBeDefined()
+    return seq!.s
+  }
+  const runCli = (urlA: string, urlB: string, extra: string[] = []) => {
+    const script = fileURLToPath(new URL('../pg-catalog-compare.ts', import.meta.url))
+    return spawnSync('npx', ['tsx', script, ...extra], {
+      env: { ...process.env, CATALOG_COMPARE_A_URL: urlA, CATALOG_COMPARE_B_URL: urlB, CATALOG_COMPARE_RENAMES: EMPTY_MAP },
+      encoding: 'utf-8',
+      timeout: 120_000,
+    })
+  }
+
+  it('OFF (the default): a position moved on B is red in the library, and the command line exits 1 naming the sequence', async () => {
+    const seq = await movedSequence()
+    const b = await copyOfB('ctl-switch-off-b')
+    await runOn(b, `SELECT setval('public.${seq}', 1, false)`)
+    const c = await compareDatabases(at(A), at(b))
+    expect(c.report.ok).toBe(false)
+    expect(onlyB(c.report, 'sequences')).toContain(`sequence public.${seq}`)
+    expect(c.report.positionsNotCompared).toEqual([])
+    const r = runCli(at(A), at(b))
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(1)
+    expect(r.stdout).toContain(`public.${seq}`)
+    expect(r.stdout).not.toContain('POSITIONS NOT COMPARED')
+  }, 180_000)
+
+  it('ON, moved on B: the position is not compared, the run names "B sequence", and the command line exits 3 as not a full match', async () => {
+    const seq = await movedSequence()
+    const b = await copyOfB('ctl-switch-on-b')
+    await runOn(b, `SELECT setval('public.${seq}', 1, false)`)
+    const c = await compareDatabases(at(A), at(b), { ignoreSequencePositions: true })
+    expect(c.report.ok).toBe(true)
+    // the switch lists every sequence row it did not compare, on both sides: the moved one is among them
+    expect(c.report.positionsNotCompared).toContain(`B sequence public.${seq}`)
+    expect(c.report.positionsNotCompared.every((p) => /^[AB] sequence public\./.test(p))).toBe(true)
+    const r = runCli(at(A), at(b), ['--ignore-sequence-positions'])
+    const out = `${r.stdout}\n${r.stderr}`
+    expect(r.status, out).toBe(3)
+    expect(r.stdout).toContain(`B sequence public.${seq}`)
+    expect(r.stdout).toContain('RESULT: OK, SEQUENCE POSITIONS NOT COMPARED (not a full match)')
+    expect(r.stdout).not.toContain('RESULT: OK\n')
+    expect(out).not.toContain(`:${REAL_PASSWORD}@`)
+  }, 180_000)
+
+  it('ON, moved on A (the copy is the first side): the run names "A sequence", so both directions are listed', async () => {
+    const seq = await movedSequence()
+    const a = await copyOfB('ctl-switch-on-a')
+    await runOn(a, `SELECT setval('public.${seq}', 1, false)`)
+    const c = await compareDatabases(at(a), at(B), { ignoreSequencePositions: true })
+    expect(c.report.ok).toBe(true)
+    expect(c.report.positionsNotCompared).toContain(`A sequence public.${seq}`)
+    expect(c.report.positionsNotCompared.every((p) => /^[AB] sequence public\./.test(p))).toBe(true)
+  }, 180_000)
+
+  it('ON does not hide a definition: a policy removed from B stays red with the switch on', async () => {
+    const seq = await movedSequence()
+    const b = await copyOfB('ctl-switch-on-def')
+    await runOn(b, `SELECT setval('public.${seq}', 1, false)`)
+    const [pol] = await adminQuery<{ p: string; t: string }>(ADMIN, A, `
+      SELECT policyname AS p, tablename AS t FROM pg_policies WHERE schemaname = 'public' ORDER BY 1 LIMIT 1`)
+    expect(pol, 'a policy on A').toBeDefined()
+    await runOn(b, `DROP POLICY ${q(pol!.p)} ON ${q(pol!.t)}`)
+    const c = await compareDatabases(at(A), at(b), { ignoreSequencePositions: true })
+    expect(c.report.ok).toBe(false)
+  }, 180_000)
 })
 
 // The catalog-only switch: a role with no SELECT on any TABLE compares the catalogs and reads no table row. The sequence
@@ -569,7 +647,7 @@ describe('catalog-only switch: no row of a user table is read', () => {
   it('the command line, catalog-only as the probe: exit 3, not a full match, no raw password, no URL', () => {
     const script = fileURLToPath(new URL('../pg-catalog-compare.ts', import.meta.url))
     const r = spawnSync('npx', ['tsx', script, '--catalog-only'], {
-      env: { ...process.env, CATALOG_COMPARE_A_URL: probeUrl(A), CATALOG_COMPARE_B_URL: probeUrl(B) },
+      env: { ...process.env, CATALOG_COMPARE_A_URL: probeUrl(A), CATALOG_COMPARE_B_URL: probeUrl(B), CATALOG_COMPARE_RENAMES: EMPTY_MAP },
       encoding: 'utf-8',
       timeout: 120_000,
     })

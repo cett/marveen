@@ -11,7 +11,7 @@ const storeDir = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const os = require('node:os') as typeof import('node:os')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-revisions-writers-test-'))
-  process.env['MARVEEN_STORE_DIR'] = dir
+  process.env['FLEET_STORE_DIR'] = dir
   return dir
 })
 
@@ -32,7 +32,7 @@ const HEADER = '<!-- GENERATED from the skills DB (skill global/a). Edit through
 useTestDb()
 
 afterAll(() => {
-  delete process.env['MARVEEN_STORE_DIR']
+  delete process.env['FLEET_STORE_DIR']
   rmSync(storeDir, { recursive: true, force: true })
 })
 

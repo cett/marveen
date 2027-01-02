@@ -101,8 +101,8 @@ def validate_doc_key(key):
 
 
 def resolve_agent(explicit, env):
-    """--agent, else MARVEEN_AGENT_ID, else BOT_NAME, else the agent named by the launch config dir."""
-    candidates = [explicit, env.get("MARVEEN_AGENT_ID"), env.get("BOT_NAME")]
+    """--agent, else FLEET_AGENT_ID, else BOT_NAME, else the agent named by the launch config dir."""
+    candidates = [explicit, env.get("FLEET_AGENT_ID"), env.get("BOT_NAME")]
     for cand in candidates:
         if cand and cand.strip():
             agent = cand.strip().lower()
@@ -210,7 +210,7 @@ def build_parser():
                    % SERIES_DEFAULT_TYPE)
     p.add_argument("--task-ref", help="kanban card reference stored with the document")
     p.add_argument("--title", help="document title (default: first markdown heading, else the doc_key)")
-    p.add_argument("--agent", help="author agent id (default: MARVEEN_AGENT_ID, BOT_NAME, launch config)")
+    p.add_argument("--agent", help="author agent id (default: FLEET_AGENT_ID, BOT_NAME, launch config)")
     p.add_argument("--content-type", choices=CONTENT_TYPES, default="text",
                    help="text (2 MB limit) or code (4 MB limit); binary files are not workspace-put material")
     p.add_argument("--delete-source", action="store_true",

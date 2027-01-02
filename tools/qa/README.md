@@ -34,7 +34,7 @@ node tools/qa/await-mutants.mjs --base <sha> --workers 4 > mutants.json
 - Runs from COPIES of the committed HEAD (`git archive`, one per worker, each with its own empty git repository
   because `vitest.config.ts` asks git for the main checkout), so the working directory stays free and only the
   commit is tested. Commit before you sweep.
-- Every mutant gets its own `MARVEEN_STORE_DIR` and `HOME`.
+- Every mutant gets its own `FLEET_STORE_DIR` and `HOME`.
 - Phase 1 runs the unmutated related tests of each touched file. A test that fails there (it depends on the
   checkout path or the host) cannot kill a mutant: a mutant is killed only by a failure outside that set.
 - Statuses: `killed` (with the first failing test), `survived`, `no-tests`, `baseline-error`, `timeout`, `error`,
@@ -55,7 +55,7 @@ not stop the others.
   the CHANGELOG check (both need `--base-sha`, they are skipped with a note without it), the two lint self-tests, the
   shell tests and the python tests. `--build` also runs `npm run build`. `npm audit` and the
   `security` job are not part of it.
-- Vitest: `full` (default) runs the whole suite through `scripts/vitest-guard.py` with a fresh `MARVEEN_STORE_DIR`
+- Vitest: `full` (default) runs the whole suite through `scripts/vitest-guard.py` with a fresh `FLEET_STORE_DIR`
   and `HOME` (never the production store), one full suite at a time on the machine (a lock file under the OS temp
   directory, a dead holder's lock is released), and sorts the failed test files with two small reruns of only
   those files: green on a rerun with the same override is reported as a flake (load, a timing test), red with it

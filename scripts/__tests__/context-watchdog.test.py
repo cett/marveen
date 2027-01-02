@@ -470,19 +470,21 @@ class TestBuildModelSpan(unittest.TestCase):
     def test_a_measured_duration_moves_the_start_back_and_marks_the_span_approximate(self):
         start, end, attrs = self._span(duration_ms=2500)
         self.assertEqual(end - start, 2500)
-        self.assertEqual(attrs["marveen.duration.source"], "transcript")
+        self.assertEqual(attrs["fleet.duration.source"], "transcript")
+        # the old key is not written any more
+        self.assertNotIn("marveen.duration.source", attrs)
 
     def test_without_a_duration_the_span_is_as_before_and_unmarked(self):
         for kw in ({}, {"duration_ms": None}):
             start, end, attrs = self._span(**kw)
             self.assertEqual(start, end)
-            self.assertNotIn("marveen.duration.source", attrs)
+            self.assertNotIn("fleet.duration.source", attrs)
 
     def test_a_duration_that_is_not_plausible_is_ignored_not_trusted(self):
         for bad in (0, -5, hook.DURATION_MAX_MS + 1, True, "3000", 2.5, float("nan")):
             start, end, attrs = self._span(duration_ms=bad)
             self.assertEqual(start, end, bad)
-            self.assertNotIn("marveen.duration.source", attrs, bad)
+            self.assertNotIn("fleet.duration.source", attrs, bad)
 
     def test_the_cap_itself_is_accepted(self):
         start, end, _ = self._span(duration_ms=hook.DURATION_MAX_MS)
@@ -873,7 +875,7 @@ class TestDecideEmit(unittest.TestCase):
 
 # ---------------------------------------------------------------------------------------------------------------------
 # main() when the install is NOT on PostgreSQL: a silent no-op. A real hook subprocess, run from the isolated install
-# root (empty store, no marker), with no MARVEEN_PG_URL anywhere.
+# root (empty store, no marker), with no FLEET_PG_URL anywhere.
 
 NOT_PG_TOKENS_PAST_THE_LINE = 260000   # 65% of the 400000 default threshold: the "past the line" fixture
 NOT_PG_TOKENS_FAR_PAST = 600000        # more than the whole threshold
@@ -975,23 +977,23 @@ class TestNotPostgresIsASilentNoop(unittest.TestCase):
     stderr, no network call, nothing written anywhere. The mutants that turn these red: any SQLite write, any SQLite read
     that drives an injection, any stdout injection, any stderr line, any route call on the not-PG branch."""
     def test_a_store_exported_by_the_caller_with_the_marker_does_not_reach_the_hook(self):
-        # The caller's shell may export MARVEEN_STORE_DIR to a store that carries the PostgreSQL marker. The hook on this
+        # The caller's shell may export FLEET_STORE_DIR to a store that carries the PostgreSQL marker. The hook on this
         # class's install must never see it: the cell's environment names its own empty store instead.
         marked = os.path.join(self.tmp.name, "marked")
         os.mkdir(marked)
         with open(os.path.join(marked, ".pg-installed"), "w") as f:
             f.write("pg-installed test\n")
-        old = os.environ.get("MARVEEN_STORE_DIR")
-        os.environ["MARVEEN_STORE_DIR"] = marked
+        old = os.environ.get("FLEET_STORE_DIR")
+        os.environ["FLEET_STORE_DIR"] = marked
         try:
             env = self.env()
         finally:
             if old is None:
-                os.environ.pop("MARVEEN_STORE_DIR", None)
+                os.environ.pop("FLEET_STORE_DIR", None)
             else:
-                os.environ["MARVEEN_STORE_DIR"] = old
-        self.assertEqual(env["MARVEEN_STORE_DIR"], self.store)
-        self.assertNotEqual(env["MARVEEN_STORE_DIR"], marked)
+                os.environ["FLEET_STORE_DIR"] = old
+        self.assertEqual(env["FLEET_STORE_DIR"], self.store)
+        self.assertNotEqual(env["FLEET_STORE_DIR"], marked)
 
 
     @classmethod
@@ -1048,16 +1050,16 @@ class TestNotPostgresIsASilentNoop(unittest.TestCase):
 
     def env(self, db_path=None, pg=False):
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith("MARVEEN_PG") and k not in ("DASHBOARD_BASE_URL", "LEDGER_DB_PATH", "PYTHONPATH")}
-        env.update(SECRET_MOUNT_DIR=self.empty, CLAUDECLAW_ENV_DIR=self.empty, MARVEEN_AGENT_TOKEN_FILE=self.token_file,
-                   MARVEEN_STORE_DIR=self.store,
+               if not k.startswith("FLEET_PG") and k not in ("DASHBOARD_BASE_URL", "LEDGER_DB_PATH", "PYTHONPATH")}
+        env.update(SECRET_MOUNT_DIR=self.empty, CLAUDECLAW_ENV_DIR=self.empty, FLEET_AGENT_TOKEN_FILE=self.token_file,
+                   FLEET_STORE_DIR=self.store,
                    LEDGER_DB_PATH=db_path or self.db_path, DASHBOARD_BASE_URL=self.counter.url,
                    PYTHONPATH=self.poison_dir, POISON_MARK=self.poison_mark,
                    # ledger_lib.main_agent_id() prints a one-line stderr notice when it finds neither the variable nor
                    # an install .env: that is its contract and not the hook's output, so the fixture names the agent
                    MAIN_AGENT_ID="coord")
         if pg:
-            env["MARVEEN_PG_URL"] = "postgres://placeholder.invalid/db"
+            env["FLEET_PG_URL"] = "postgres://placeholder.invalid/db"
         return env
 
     def watched(self):

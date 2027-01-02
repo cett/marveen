@@ -54,7 +54,7 @@ describe('daily digest: the owner tenant only, in its own block', () => {
     await saveAgentMemory('agent-b', 'secret plan of the second foreign tenant', 'hot', 'k', false, 'tenant-b')
     // a row whose tenant is empty (the column is NOT NULL, so empty is the closest thing to "none"): never the owner's
     await dbx.run(
-      `INSERT INTO memories (chat_id, content, sector, salience, created_at, accessed_at, tenant_id) VALUES (?, 'row with no tenant', 'semantic', 1.0, ?, ?, '')`,
+      `INSERT INTO memories (chat_id, content, sector, agent_id, salience, created_at, accessed_at, tenant_id) VALUES (?, 'row with no tenant', 'semantic', 'agent-a', 1.0, ?, ?, '')`,
       ALLOWED_CHAT_ID, Math.floor(Date.now() / 1000), Math.floor(Date.now() / 1000),
     )
     seen.length = 0

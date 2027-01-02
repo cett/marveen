@@ -241,7 +241,7 @@ describe('the vitest step: full | related | none', () => {
     const [cmd, args, opts] = spawnSyncMock.mock.calls[0] as [string, string[], { env: Record<string, string>; cwd: string }]
     expect(cmd).toBe('bash')
     expect(args).toEqual([path.join(REPO_ROOT, 'scripts/ci-vitest-related.sh'), 'abc123'])
-    expect(opts.env.MARVEEN_STORE_DIR).toBe(ctx.storeDir)
+    expect(opts.env.FLEET_STORE_DIR).toBe(ctx.storeDir)
     expect(opts.env.HOME).toBe(ctx.homeDir)
   })
 
@@ -255,7 +255,7 @@ describe('the vitest step: full | related | none', () => {
     const [cmd, args, opts] = spawnSyncMock.mock.calls[0] as [string, string[], { env: Record<string, string> }]
     expect(cmd).toBe('python3')
     expect(args).toEqual([path.join(REPO_ROOT, 'scripts/vitest-guard.py'), '--', 'run'])
-    expect(opts.env.MARVEEN_STORE_DIR).toBe(ctx.storeDir)
+    expect(opts.env.FLEET_STORE_DIR).toBe(ctx.storeDir)
   })
 
   const RUN_ARGS = (...files: string[]) => [path.join(REPO_ROOT, 'scripts/vitest-guard.py'), '--', 'run', ...files]
@@ -272,7 +272,7 @@ describe('the vitest step: full | related | none', () => {
     expect(result.note).toMatch(/^flaky: green on a rerun with the same override \(src\/__tests__\/timing\.test\.ts\)$/)
     expect(spawnSyncMock).toHaveBeenCalledTimes(2)
     expect(argsOf(1)).toEqual(RUN_ARGS('src/__tests__/timing.test.ts'))
-    expect(envOf(1).MARVEEN_STORE_DIR).toBe(ctx.storeDir) // the override is still on for this rerun
+    expect(envOf(1).FLEET_STORE_DIR).toBe(ctx.storeDir) // the override is still on for this rerun
   })
 
   it('full: red with the override but green WITHOUT it is override-dependent (the third run drops the override)', () => {
@@ -281,8 +281,8 @@ describe('the vitest step: full | related | none', () => {
     const result = vitestStepRun()(ctx) as { note: string | null }
     expect(result.note).toMatch(/^override-dependent: green without override \(src\/__tests__\/envy\.test\.ts\)$/)
     expect(spawnSyncMock).toHaveBeenCalledTimes(3)
-    expect(envOf(1).MARVEEN_STORE_DIR).toBe(ctx.storeDir)
-    expect(envOf(2).MARVEEN_STORE_DIR).toBe(ctx.ambientEnv.MARVEEN_STORE_DIR) // the ambient value, not the isolated override
+    expect(envOf(1).FLEET_STORE_DIR).toBe(ctx.storeDir)
+    expect(envOf(2).FLEET_STORE_DIR).toBe(ctx.ambientEnv.FLEET_STORE_DIR) // the ambient value, not the isolated override
     expect(argsOf(2)).toEqual(RUN_ARGS('src/__tests__/envy.test.ts'))
   })
 

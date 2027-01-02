@@ -46,7 +46,7 @@ function run(script: string, env: Record<string, string> = {}): { out: string; c
     writeFileSync(f, script)
     const r = spawnSync('bash', [f], {
       encoding: 'utf-8',
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, MARVEEN_LANG: 'en', INSTALL_DIR: dir, ...env },
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, FLEET_LANG: 'en', INSTALL_DIR: dir, ...env },
     })
     return { out: (r.stdout ?? '') + (r.stderr ?? ''), code: r.status }
   } finally {

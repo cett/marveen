@@ -1,6 +1,6 @@
 // The PostgreSQL boot path: the only boot of this build.
 //
-// Selected by `MARVEEN_PG_URL` (db/pg/url.ts). The rules:
+// Selected by `FLEET_PG_URL` (db/pg/url.ts). The rules:
 //   - URL present  = the PostgreSQL backend. Any failing step REFUSES THE BOOT with an error that names the step.
 //                    There is no fallback database: an install configured for PostgreSQL that silently ran on another
 //                    database would write data nobody reads.
@@ -16,10 +16,11 @@
 //              serving role itself makes it the owner). The migration pool (the owner) is not judged by it: it is a
 //              different pool, ended before anything is served
 //   schema     the schema is brought to, or checked against, src/migrations-pg/ (db-migrations-pg.ts). WITH a migration URL
-//              (MARVEEN_PG_MIGRATE_URL, the owner of the objects) a pool of ONE connection on it applies the files and is
+//              (FLEET_PG_MIGRATE_URL, the owner of the objects) a pool of ONE connection on it applies the files and is
 //              ENDED before anything is served: the serving pool never holds DDL rights. WITHOUT one the boot only reads
-//              schema_version through the serving pool and refuses when a shipped file is not applied. Before the preflight
-//              on purpose: a migration may create the extensions the preflight then insists on
+//              schema_version through the serving pool and refuses when a shipped file is not applied. The baseline does
+//              not create the extensions (provisioning does), so the preflight is run BEFORE the schema: a fresh database
+//              without them is refused at 'preflight', with nothing created
 //   preflight  encoding and extensions (db/pg/preflight.ts), fail closed
 //   caches     the backend is switched on (useDbxBackend) and the three synchronous caches are loaded for it. A failure
 //              here leaves no backend switched on and ends the pool, so a refused boot leaves nothing half-wired
@@ -58,7 +59,7 @@ export class PgBootError extends Error {
  * is migrated, and the state is logged and reported on every boot. Read from the process environment only, so it is
  * never a hidden persistent switch in a mount or an .env file. Only the value `1` turns it on.
  */
-export const PG_ALLOW_NEWER_KEY = 'MARVEEN_PG_ALLOW_NEWER_DATABASE'
+export const PG_ALLOW_NEWER_KEY = 'FLEET_PG_ALLOW_NEWER_DATABASE'
 
 export function allowNewerFromEnv(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[PG_ALLOW_NEWER_KEY] === '1'
@@ -83,16 +84,16 @@ export function pgRuntimeStatus(): PgRuntimeStatus | null {
 }
 
 export interface PgBootOptions {
-  /** The URL to boot on (default: the configured MARVEEN_PG_URL). Tests pass a throwaway database. */
+  /** The URL to boot on (default: the configured FLEET_PG_URL). Tests pass a throwaway database. */
   url?: string
   /**
-   * The URL the schema step migrates with (default: the configured MARVEEN_PG_MIGRATE_URL). An empty string means none,
+   * The URL the schema step migrates with (default: the configured FLEET_PG_MIGRATE_URL). An empty string means none,
    * whatever the environment says: the boot then only checks that the schema is current.
    */
   migrateUrl?: string
   /** A migrations directory other than the shipped one (tests: a failing file, an extension-less set). */
   migrationsDir?: string
-  /** Start on a NEWER database without migrating (default: the MARVEEN_PG_ALLOW_NEWER_DATABASE value `1`). */
+  /** Start on a NEWER database without migrating (default: the FLEET_PG_ALLOW_NEWER_DATABASE value `1`). */
   allowNewer?: boolean
   /** Pool limits (default: the DB_PG_* environment variables, then the adapter defaults). */
   pool?: PgPoolSettings
@@ -245,6 +246,16 @@ export async function bootPgBackend(opts: PgBootOptions = {}): Promise<PgBootRes
     return refuse('role', err)
   }
 
+  // The extensions come BEFORE the schema step. The provisioning creates unaccent and vector (docs/pg-provisioning.md, step 3);
+  // no migration does. A database without them is refused here with the readable preflight message, not with the raw error
+  // of the first statement that needs one (the baseline's text search configuration names unaccent).
+  let warnings: string[]
+  try {
+    warnings = (await pgPreflight(pool)).warnings
+  } catch (err) {
+    return refuse('preflight', err)
+  }
+
   let migrations: PgMigrationResult
   const dirOptsForStatus = opts.migrationsDir === undefined ? undefined : opts.migrationsDir
   try {
@@ -269,13 +280,6 @@ export async function bootPgBackend(opts: PgBootOptions = {}): Promise<PgBootRes
     await pgRolePreflight(pool)
   } catch (err) {
     return refuse('role', err)
-  }
-
-  let warnings: string[]
-  try {
-    warnings = (await pgPreflight(pool)).warnings
-  } catch (err) {
-    return refuse('preflight', err)
   }
 
   try {

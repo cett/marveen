@@ -14,7 +14,7 @@ export { escapeHtml as escapeAttr }
 
 // Returns the agent id configured for this dashboard instance.
 export function mainAgentId() {
-  return window._mainAgent?.agentId || 'marveen'
+  return window._mainAgent?.agentId || 'fleetward'
 }
 
 // Regex-based JSON syntax highlighter.

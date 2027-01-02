@@ -5,7 +5,7 @@ sys.exit(0) = allow, sys.exit(2) = deny), the wrapper records the outcome and ex
 gate chose:
 
   * gate_decision_counts: one running count per (gate, decision, reason). Feeds the
-    marveen.gate.decisions OTLP counter, so an allow rate exists at all.
+    fleet.gate.decisions OTLP counter, so an allow rate exists at all.
   * hook_audit_log: one 'deny' row, only for a gate that does not post its own (deny_row=True).
   Both are written by the dashboard (POST /api/v1/hooks/gate-audit, see POSTGRESQL below). This module opens NO database:
   on an install that is not on PostgreSQL it records nothing, silently.

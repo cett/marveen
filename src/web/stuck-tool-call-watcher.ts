@@ -42,7 +42,7 @@ import { logger } from '../logger.js'
 import { resolveFromPath } from '../platform.js'
 import { capturePane } from './agent-process.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
-import { resumeMainAgentSession, sendAlert, lastMainRespawnAt, MARVEEN_POST_RESPAWN_GRACE_MS } from './channel-monitor.js'
+import { resumeMainAgentSession, sendAlert, lastMainRespawnAt, FLEET_POST_RESPAWN_GRACE_MS } from './channel-monitor.js'
 import {
   childDeferExpired,
   MAX_CHILD_DEFER_MS,
@@ -180,7 +180,7 @@ const watchState = new Map<string, StuckToolCallState>()
 export function shouldDeferForRecentRespawn(
   lastRespawnMs: number,
   nowMs: number,
-  graceMs = MARVEEN_POST_RESPAWN_GRACE_MS,
+  graceMs = FLEET_POST_RESPAWN_GRACE_MS,
 ): boolean {
   return lastRespawnMs > 0 && nowMs - lastRespawnMs < graceMs
 }
@@ -250,7 +250,7 @@ async function checkSession(label: string, session: string): Promise<void> {
     const lastRespawn = lastMainRespawnAt()
     if (shouldDeferForRecentRespawn(lastRespawn, Date.now())) {
       logger.info(
-        { label, session, sinceRespawnMs: lastRespawn ? Date.now() - lastRespawn : null, graceMs: MARVEEN_POST_RESPAWN_GRACE_MS },
+        { label, session, sinceRespawnMs: lastRespawn ? Date.now() - lastRespawn : null, graceMs: FLEET_POST_RESPAWN_GRACE_MS },
         'stuck-tool-call-watcher: recent respawn within grace, deferring recovery (avoid double-respawn / boot churn)',
       )
       deferVerdict(session, next)

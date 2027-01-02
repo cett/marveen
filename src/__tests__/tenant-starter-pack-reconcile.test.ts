@@ -48,7 +48,7 @@ beforeEach(async () => {
   prevHome = process.env['HOME']
   process.env['HOME'] = HOME
   rmSync(join(HOME, '.claude'), { recursive: true, force: true })
-  process.env['MARVEEN_STORE_DIR'] = join(tmp, 'store')
+  process.env['FLEET_STORE_DIR'] = join(tmp, 'store')
   dbMod = await import('../db.js')
   io = await import('../web/scheduled-tasks-io.js')
   pack = await import('../web/tenant-starter-pack.js')
@@ -67,7 +67,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   if (prevHome === undefined) delete process.env['HOME']; else process.env['HOME'] = prevHome
-  delete process.env['MARVEEN_STORE_DIR']
+  delete process.env['FLEET_STORE_DIR']
   rmSync(tmp, { recursive: true, force: true })
 })
 

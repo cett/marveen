@@ -3,7 +3,7 @@
 // table is FORCE row-level security; without a context the app role sees no row, so the one-time purge marker is missing and
 // backup-keep refuses ("the one-time settings purge has not run"): retention never runs on PostgreSQL.
 // Setup writes through the admin pool (the superuser, as every test does); the read is the loader's own, as the app role.
-// Runs through `npm run test:pg` (MARVEEN_PG_TEST_URL).
+// Runs through `npm run test:pg` (FLEET_PG_TEST_URL).
 import { describe, it, expect } from 'vitest'
 import pg from 'pg'
 import { createPgTestDb } from '../helpers/pg-test-db.js'

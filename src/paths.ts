@@ -10,4 +10,4 @@ import { fileURLToPath } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
 export const PROJECT_ROOT = join(__dirname, '..')
-export const STORE_DIR = process.env['MARVEEN_STORE_DIR'] ?? join(PROJECT_ROOT, 'store')
+export const STORE_DIR = process.env['FLEET_STORE_DIR'] ?? join(PROJECT_ROOT, 'store')

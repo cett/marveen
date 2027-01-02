@@ -17,7 +17,7 @@ beforeAll(async () => {
     "INSERT INTO tenants (id, display_name, created_at) VALUES ('tenant-x', 'Tenant X', 1), ('tenant-y', 'Tenant Y', 1) ON CONFLICT DO NOTHING",
   )
   for (const [id, tenant] of [['g0-idea-a', 'tenant-x'], ['g0-idea-b', 'tenant-x'], ['g0-idea-c', 'tenant-y']]) {
-    await db.pool.query('INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES ($1, $1, $2, $2, $3)', [id, NOW, tenant])
+    await db.pool.query('INSERT INTO idea_box (id, title, source, created_at, updated_at, tenant_id) VALUES ($1, $1, \'test\', $2, $2, $3)', [id, NOW, tenant])
   }
   await db.pool.query("INSERT INTO idea_comments (idea_id, author, content, created_at) VALUES ('g0-idea-a', 'agent-a', 'note', $1)", [NOW])
   await db.pool.query("INSERT INTO idea_comments (idea_id, author, content, created_at) VALUES ('g0-idea-a', 'agent-a', 'second', $1)", [NOW])

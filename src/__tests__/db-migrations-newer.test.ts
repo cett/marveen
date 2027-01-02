@@ -130,6 +130,6 @@ describe('the override is read from the process environment only', () => {
   })
 
   it('the key name is the documented one', () => {
-    expect(PG_ALLOW_NEWER_KEY).toBe('MARVEEN_PG_ALLOW_NEWER_DATABASE')
+    expect(PG_ALLOW_NEWER_KEY).toBe('FLEET_PG_ALLOW_NEWER_DATABASE')
   })
 })

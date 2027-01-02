@@ -39,8 +39,8 @@ import agent_token  # noqa: E402
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 
-DASHBOARD_BASE = os.environ.get("MARVEEN_DASHBOARD_BASE", "http://localhost:3420")
-STORE_DIR = os.environ.get("MARVEEN_STORE_DIR") or os.path.join(REPO_ROOT, "store")
+DASHBOARD_BASE = os.environ.get("FLEET_DASHBOARD_BASE", "http://localhost:3420")
+STORE_DIR = os.environ.get("FLEET_STORE_DIR") or os.path.join(REPO_ROOT, "store")
 
 EXIT_CLEAN = 0
 EXIT_FINDINGS = 42  # COMMAND_EXIT_FINDINGS in src/web/command-task.ts

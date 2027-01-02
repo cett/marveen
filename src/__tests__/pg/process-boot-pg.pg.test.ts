@@ -44,12 +44,12 @@ const RETIRE_SOURCES = [
 beforeAll(async () => {
   for (const f of RETIRE_SOURCES) writeFileSync(join(STORE, f), JSON.stringify({ fixture: 'process-boot-pg' }))
   pgDb = await createPgTestDb()
-  process.env.MARVEEN_PG_URL = pgDb.appUrl
+  process.env.FLEET_PG_URL = pgDb.appUrl
 }, 60000)
 
 afterAll(async () => {
   await closePgBackend().catch(() => undefined)
-  delete process.env.MARVEEN_PG_URL
+  delete process.env.FLEET_PG_URL
   await pgDb?.close()
   rmSync(STORE, { recursive: true, force: true })
 })

@@ -4,12 +4,12 @@ Phase T4-5: every consumer presents the calling agent's OWN token (agents/<id>/.
 agent's lives in the install root). The shared dashboard token (store/.dashboard-token) is no longer
 read here at all: not as a kind, not as a fallback.
 Which agent the process is: an explicit id, else the working directory (<install>/agents/<id>/...,
-the install root = the main agent), else what the spawner set in the environment (MARVEEN_AGENT_ID,
+the install root = the main agent), else what the spawner set in the environment (FLEET_AGENT_ID,
 or CLAUDE_CONFIG_DIR = <install>/agents/<id>/.claude-config) -- so a hook or script that runs from
 a worktree or a scratch directory is still the agent that launched it, not an anonymous caller.
 Resolution order for the token, always the same:
 
-  1. MARVEEN_AGENT_TOKEN_FILE (explicit file; the test seam and the odd install)
+  1. FLEET_AGENT_TOKEN_FILE (explicit file; the test seam and the odd install)
   2. the agent's own token file
   3. nothing readable: source SOURCE_NONE, an empty token (so no Authorization header) and `error`
      naming the fix. There is NO fallback to the shared token: a missing own token is a fault to
@@ -37,8 +37,8 @@ SOURCE_AGENT = "agent"
 SOURCE_OPERATOR = "operator"
 SOURCE_NONE = "none"
 
-_ENV_TOKEN_FILE = "MARVEEN_AGENT_TOKEN_FILE"
-_ENV_AGENT_ID = "MARVEEN_AGENT_ID"
+_ENV_TOKEN_FILE = "FLEET_AGENT_TOKEN_FILE"
+_ENV_AGENT_ID = "FLEET_AGENT_ID"
 _ENV_CONFIG_DIR = "CLAUDE_CONFIG_DIR"
 
 
@@ -115,7 +115,7 @@ def agent_id_from_cwd(cwd=None, install=None):
 
 def agent_id_from_env(install=None):
     """The identity the spawner gave this process, for a working directory that names nobody (a
-    worktree, a scratch directory). MARVEEN_AGENT_ID wins; otherwise CLAUDE_CONFIG_DIR does:
+    worktree, a scratch directory). FLEET_AGENT_ID wins; otherwise CLAUDE_CONFIG_DIR does:
     <install>/agents/<id>/.claude-config is that agent's, <install>/.channels-config the main
     agent's. Both are set when the session is launched, not by where it later `cd`s."""
     v = os.environ.get(_ENV_AGENT_ID, "").strip()
@@ -191,8 +191,8 @@ def missing_token_message(agent_id, install=None):
     """The fix for an agent that has no readable own token file (never contains a token)."""
     if not agent_id:
         return ("cannot tell which agent this is (no agent id from the arguments, the working directory or "
-                "MARVEEN_AGENT_ID / CLAUDE_CONFIG_DIR) and so which token file to read; "
-                "set MARVEEN_AGENT_ID or run it as the agent")
+                "FLEET_AGENT_ID / CLAUDE_CONFIG_DIR) and so which token file to read; "
+                "set FLEET_AGENT_ID or run it as the agent")
     return ("no readable own token for agent '%s' (%s); the operator issues it with: npm run agent-tokens -- issue %s"
             % (agent_id, agent_token_path(agent_id, install), agent_id))
 

@@ -5,8 +5,8 @@
  * a process that runs inside an agent session is refused at the entry point, BEFORE the body (config, the dashboard client, the
  * enrollment modules) is imported: exit 77, ONE stderr line, ONE audit row that names the script only. An owner terminal is unchanged.
  *
- * The signals and the named residuals are the ones of src/agent-session-guard.ts (the environment marker MARVEEN_AGENT_SESSION and the
- * agent-pane ancestry; MARVEEN_AGENT_ID is deliberately no signal). Fail direction as there: an unreadable process table is no signal.
+ * The signals and the named residuals are the ones of src/agent-session-guard.ts (the environment marker FLEET_AGENT_SESSION and the
+ * agent-pane ancestry; FLEET_AGENT_ID is deliberately no signal). Fail direction as there: an unreadable process table is no signal.
  * The audit row is best effort: the stderr line is written FIRST and the exit code is 77 whether or not the row could be written (a
  * database that cannot be opened must not turn the refusal into a run).
  *
@@ -35,7 +35,7 @@ async function auditToDatabase(script: string): Promise<void> {
   const { systemJob } = await import('./db/background-jobs.js')
   try {
     if (resolvePgUrl() !== undefined) await bootPgBackend({ migrateUrl: '' })
-    else throw new Error('break-glass-entry-refusal: no PostgreSQL database is configured (MARVEEN_PG_URL)')
+    else throw new Error('break-glass-entry-refusal: no PostgreSQL database is configured (FLEET_PG_URL)')
     await systemJob('break-glass-entry-refusal', () => logConfigChange('security.cli_refused', null, script, 'cli'))()
   } finally {
     await closePgBackend()

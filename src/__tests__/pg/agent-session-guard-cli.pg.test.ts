@@ -1,5 +1,5 @@
 // X2/B e1 on PostgreSQL: the agent-session guard of the break-glass CLIs (agent-tokens, dashboard-user). The real script runs
-// in a child process against the disposable test cluster (MARVEEN_PG_URL = the app role of a fresh test database); a mutating
+// in a child process against the disposable test cluster (FLEET_PG_URL = the app role of a fresh test database); a mutating
 // verb with the agent-session marker is refused (exit 77, one stderr line, no token file, no user) and writes one audit row
 // with the verb only; a read verb is never refused. The pure decision cells stay in agent-session-guard.test.ts.
 // Neutral fixtures only (agent-a, alice).
@@ -29,7 +29,7 @@ afterAll(async () => {
 
 function cli(script: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}) {
   const env: NodeJS.ProcessEnv = {
-    ...process.env, MARVEEN_PG_URL: db.appUrl, MARVEEN_STORE_DIR: storeDir, CLAUDECLAW_ENV_DIR: storeDir, DASHBOARD_TOKEN: '', ...extraEnv,
+    ...process.env, FLEET_PG_URL: db.appUrl, FLEET_STORE_DIR: storeDir, CLAUDECLAW_ENV_DIR: storeDir, DASHBOARD_TOKEN: '', ...extraEnv,
   }
   return spawnSync(TSX, [script, ...args], { cwd: REPO, encoding: 'utf-8', env, timeout: 120_000 })
 }
@@ -77,7 +77,7 @@ describe('agent-tokens CLI on PostgreSQL: the refusal of the mutating verbs (the
 
   it('a positive signal and a database that cannot be reached: no mutation, no token file', () => {
     const r = cli('scripts/agent-tokens.ts', ['issue-operator'], {
-      [AGENT_SESSION_ENV]: 'agent-a', MARVEEN_PG_URL: 'postgres://nobody:nothing@127.0.0.1:1/none',
+      [AGENT_SESSION_ENV]: 'agent-a', FLEET_PG_URL: 'postgres://nobody:nothing@127.0.0.1:1/none',
     })
     expect(r.status).not.toBe(0)
     expect(existsSync(join(storeDir, '.operator-token'))).toBe(false)

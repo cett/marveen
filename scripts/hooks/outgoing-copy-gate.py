@@ -2,7 +2,7 @@
 """PreToolUse gate on the MAIN agent's outbound email: Hungarian copy QA.
 
 Why this exists (Szabi, 2026-08-10 12:57): a licence-delivery email went out to a
-client with every accent stripped ("Szia Balint, itt van a Marveen licenckulcsod
+client with every accent stripped ("Szia Balint, itt van a Fleetward licenckulcsod
 es a telepito"). It was the second accent incident that day -- the first was a
 client-facing spreadsheet the same morning. Szabi asked for a gate that inspects
 outgoing copy BEFORE the send and rejects it if something is wrong.
@@ -55,7 +55,7 @@ import sys
 #   - graph-mail futtatasa `send` alparanccsal;
 #   - curl/wget, amelynek IDEZETLEN URL-tokenje az api.resend.com-ra mutat
 #     (a -d payloadban idezett elofordulas nem szamit -- az tartalom).
-# MASODIK KOR (Marveen adverzarialis merese, msg 14282): az elso valtozat a
+# MASODIK KOR (Fleetward adverzarialis merese, msg 14282): az elso valtozat a
 # quoted stringeket VAKON vagta ki, ezert ket hamis negativot nyitott -- az
 # IDEZOJELES URL a curl sajat argumentum-helyen (a curl SZOKASOS irasmodja!)
 # es a burkolo hejj `-c` string-argumentuma atment. A gyoker: az idezojel a
@@ -66,7 +66,7 @@ import sys
 # belsejeben emlitett domain tovabbra is csak tartalom (az URL-minta a token
 # ELEJERE horgonyzott). A wrapper hejj (`sh -c "..."`) string-argumentuma
 # rekurzivan elemzodik.
-# A heredoc-kivagas SORREND-FUGGETLEN (Marveen 3. kore, msg 14286): a
+# A heredoc-kivagas SORREND-FUGGETLEN (Fleetward 3. kore, msg 14286): a
 # hatarolo utani SOR-MARADEK (pl. atiranyitas: <<EOF > fajl) a parancs
 # resze es MEGMARAD -- csak a torzs esik ki. Enelkul (a) forditott
 # sorrendnel a torzs parancsnak latszott (FP), (b) a bevezeto sor
@@ -100,7 +100,7 @@ _PYTHON = re.compile(r"^python(3(\.\d+t?)?)?$", re.I)
 # A ket kapu (ez + scripts/email-send-gate.mjs) SZANDEKOSAN azonos
 # felismeres-szemantikat visel, es ezt kozos eset-lista orzi
 # (send-invocation-cases.json + konformancia-teszt): a divergencia
-# teszt-hibakent jelenjen meg, ne incidenskent (Marveen, msg 14289).
+# teszt-hibakent jelenjen meg, ne incidenskent (Fleetward, msg 14289).
 _NODEISH = re.compile(r"^(node|tsx|ts-node|deno|bun|npx)$", re.I)
 _GRAPHMAIL = re.compile(r"^graph-mail(\.ts|\.js)?$", re.I)
 _WRAPPER_SHELL = re.compile(r"^(sh|bash|zsh|dash)$", re.I)
@@ -108,7 +108,7 @@ _CURLISH = re.compile(r"^(curl|wget|http)$", re.I)
 # Interpreter kod-string argumentum (python -c / node -e): az interpreternek
 # atadott kod MUVELET, nem tartalom -- a kod-szintu kuldes-hivasokra szurunk.
 #
-# KIMONDOTT HATAR (Marveen, msg 14298): tetszoleges interpreter-kod statikus
+# KIMONDOTT HATAR (Fleetward, msg 14298): tetszoleges interpreter-kod statikus
 # elemzese eldonthetetlen -- ez a kapu a VELETLEN kuldest fogja meg, nem egy
 # elszant kikerulot. A lenti exec-heurisztika a NAIV alakokat fedi (a kod
 # process-inditast ES kuldo-programnevet egyutt tartalmaz); ennel tobbet nem
@@ -532,7 +532,7 @@ _WRAPPERS = {
     "timeout": ("sk", ("signal", "kill-after"), 1),
     # setsid: for future use and symmetry. NOT measured local traffic: the hits the
     # first count found all sat inside quoted remote (ssh) command strings or heredoc
-    # bodies, and that pattern was not quote-aware (Marveen's correction, 2026-09-24).
+    # bodies, and that pattern was not quote-aware (Fleetward's correction, 2026-09-24).
     "setsid": ("", (), 0),
 }
 _HEAD_DEPTH = 8
@@ -852,7 +852,7 @@ def wrapper_depth_hit(cmd: str) -> bool:
     """True when some segment is still a wrapper at the depth bound, so it was
     counted as a send without the real command being seen (HEADDEPTH924). The
     gate uses it to say WHY it blocks: "I could not audit the letter" is the
-    wrong reason for `nohup x9 git status` (Marveen, #1522 review)."""
+    wrong reason for `nohup x9 git status` (Fleetward, #1522 review)."""
     # Only when the depth bound is the WHOLE reason: if a visible segment is a
     # send on its own (`sendmail x; sudo x9 true`), that send is the reason,
     # and the ordinary wording must stay (Samu, #1523 review).
@@ -1145,7 +1145,7 @@ ACCENTLESS = {
     "afa": "áfa", "allapot": "állapot", "all": "áll",
 }
 
-# GATEHOMOGLIF816 (2026-08-16, Marveen merese): 33 cirill homoglifa ult a
+# GATEHOMOGLIF816 (2026-08-16, Fleetward merese): 33 cirill homoglifa ult a
 # memoria-sorokban es kartya-cimekben -- olvasva lathatatlan, de a grep/FTS
 # nema nulla-talalatot ad, ami hianyzo emleknek latszik, nem serult adatnak.
 # A szabaly a VEGYES SZORA vonatkozik (egy szon belul latin ES nem-latin betu),
@@ -1383,7 +1383,7 @@ TECHNICAL = re.compile(
       | (?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.]+             # email
       | `[^`]*`                                         # kod-span
       | \b\w+(?:_\w+)+\b                                # snake_case azonosito
-      | \b\w+\.[A-Za-z]{2,10}\b                         # fajlnev / domain (video.mp4, marveen.io)
+      | \b\w+\.[A-Za-z]{2,10}\b                         # fajlnev / domain (video.mp4, example.io)
       | (?:(?<![\w-])|(?<=(?<![\w-])-)|(?<=(?<![\w-])--)|(?<=(?<![\w-])---))
         \b[\w-]*/[\w/-]+                                # utvonal / slug
       | \b/[\w/-]+                                      # ... that starts at the '/' after a word
@@ -1406,7 +1406,7 @@ def is_hungarian(text: str) -> bool:
     return sum(1 for m in HU_MARKERS if m in low) >= 3
 
 
-# GATETG816 (2026-08-16, Marveen merese): az is_hungarian() funkcionalis szavakra
+# GATETG816 (2026-08-16, Fleetward merese): az is_hungarian() funkcionalis szavakra
 # szur, ezert a TOMOR, tenykozol, felsorolasos magyar uzenet (pont a fo agens
 # Telegram-stilusa) nem eri el a 3 markert, es az ekezet-vizsgalat el sem indul --
 # a mai napindito elso bekezdese ekezetlenul atment. A nyelv-detektor ezert nem
@@ -1554,7 +1554,7 @@ def audit(text: str):
             "ugyanugy zavaro, mint az em dash. Ird at kotojel nelkul: kettospont, zarojel, vagy uj mondat."
         )
     # 4. ellenorzes (GATEHOMOGLIF816): vegyes irasrendszeru szo. SZANDEKOSAN
-    # NEM magyar-kapuzott (elteres Marveen specjetol, ervvel): az FP-vedelem
+    # NEM magyar-kapuzott (elteres Fleetward specjetol, ervvel): az FP-vedelem
     # maga a VEGYES-szo szabaly -- egy legitim idegen idezet szavai TISZTA
     # nem-latin betusek, sosem vegyesek. A magyar-kapu itt semmit nem vedene,
     # viszont lyukat utne: egy 2-markeres, hibatlanul ekezetes magyar szoveg

@@ -1,4 +1,4 @@
-// The keyed advisory lock on a real PostgreSQL server (MARVEEN_PG_TEST_URL, `npm run test:pg`): the same key (prefix plus id)
+// The keyed advisory lock on a real PostgreSQL server (FLEET_PG_TEST_URL, `npm run test:pg`): the same key (prefix plus id)
 // makes a second transaction wait; another id under the same prefix does not; the same id under another prefix does not.
 // The waits are the interleave helper's (no timing). The text and the refusals are pinned in
 // src/__tests__/dialect-keyed-lock.test.ts.

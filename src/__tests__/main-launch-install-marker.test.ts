@@ -1,4 +1,4 @@
-// Every command that starts a channel claude of the MAIN agent carries MARVEEN_INSTALL_ROOT (the real path of the
+// Every command that starts a channel claude of the MAIN agent carries FLEET_INSTALL_ROOT (the real path of the
 // install), which the process reapers read (src/web/process-ownership.ts). The launch paths are enumerated here: a new
 // one, or one that lost the marker, turns this red. Nothing is launched.
 import { describe, expect, it } from 'vitest'
@@ -51,7 +51,7 @@ describe('the launch paths of the main channel claude', () => {
       const real = join(base, "it's a dir")
       mkdirSync(real)
       symlinkSync(real, join(base, 'link'))
-      const script = `${assignment[0]!.replace(/^\s*(local )?/, '')}\nsh -c "\${INSTALL_ROOT_ENV}printf %s \\"\\$MARVEEN_INSTALL_ROOT\\""`
+      const script = `${assignment[0]!.replace(/^\s*(local )?/, '')}\nsh -c "\${INSTALL_ROOT_ENV}printf %s \\"\\$FLEET_INSTALL_ROOT\\""`
       const out = execFileSync('/bin/bash', ['-c', script], { encoding: 'utf-8', env: { PATH: '/usr/bin:/bin', INSTALL_DIR: join(base, 'link') } })
       expect(out).toBe(realpathSync(real))
     } finally {
@@ -61,6 +61,6 @@ describe('the launch paths of the main channel claude', () => {
 
   it.each([true, false])('the respawn command of the monitor carries the marker (continue: %s)', (continueSession) => {
     const cmd = buildMainSessionRespawnCmd({ claudePath: '/bin/claude', pluginId: 'telegram@fixture', model: '', continueSession })
-    expect(cmd).toContain(`export MARVEEN_INSTALL_ROOT='${realpathSync(PROJECT_ROOT)}' && `)
+    expect(cmd).toContain(`export FLEET_INSTALL_ROOT='${realpathSync(PROJECT_ROOT)}' && `)
   })
 })

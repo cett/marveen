@@ -135,7 +135,7 @@ function mainLaunchModel(): string {
   copyFileSync(join(__dirname, '../../scripts/channels.sh'), join(root, 'scripts', 'channels.sh'))
   writeFileSync(join(root, '.env'), `MAIN_AGENT_ID=main\nMAIN_AGENT_MODEL=${OPUS55}\n`)
   const out = execFileSync('bash', [join(root, 'scripts', 'channels.sh'), '--resolve-main-model'], {
-    env: { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '', MARVEEN_STORE_DIR: ctx.store, MAIN_AGENT_MODEL: OPUS55, MAIN_AGENT_ID: 'main' },
+    env: { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '', FLEET_STORE_DIR: ctx.store, MAIN_AGENT_MODEL: OPUS55, MAIN_AGENT_ID: 'main' },
     encoding: 'utf-8',
   })
   return out.split('\n')[0]

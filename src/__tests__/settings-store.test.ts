@@ -5,7 +5,7 @@ import { getSystemConfig } from '../db.js'
 import { getEffectiveSettingValue, setOverride } from '../settings-store.js'
 import { useTestDb } from './helpers/with-test-db.js'
 
-// STORE_DIR is a module-level const in config.ts, read once from MARVEEN_STORE_DIR at import time. The store directory
+// STORE_DIR is a module-level const in config.ts, read once from FLEET_STORE_DIR at import time. The store directory
 // is a throwaway one, set before the static imports above run (vi.hoisted): the legacy-file cells write into it, and
 // the code under test must never touch it.
 const storeDir = vi.hoisted(() => {
@@ -16,7 +16,7 @@ const storeDir = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { tmpdir } = require('node:os')
   const dir: string = mkdtempSync(join(tmpdir(), 'settings-store-test-'))
-  process.env['MARVEEN_STORE_DIR'] = dir
+  process.env['FLEET_STORE_DIR'] = dir
   return dir
 })
 
@@ -29,7 +29,7 @@ beforeEach(() => {
 })
 
 afterAll(() => {
-  delete process.env['MARVEEN_STORE_DIR']
+  delete process.env['FLEET_STORE_DIR']
   rmSync(storeDir, { recursive: true, force: true })
 })
 

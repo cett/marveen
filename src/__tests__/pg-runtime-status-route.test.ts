@@ -44,9 +44,9 @@ function call(method: string, path: string, role = 'admin'): Promise<{ handled: 
 
 beforeEach(() => {
   pgState.value = null
-  vi.stubEnv('MARVEEN_PG_ALLOW_NEWER_DATABASE', '')
-  vi.stubEnv('MARVEEN_PG_CONFIGURED', '')
-  vi.stubEnv('MARVEEN_PG_URL', '')
+  vi.stubEnv('FLEET_PG_ALLOW_NEWER_DATABASE', '')
+  vi.stubEnv('FLEET_PG_CONFIGURED', '')
+  vi.stubEnv('FLEET_PG_URL', '')
 })
 
 afterEach(() => {
@@ -97,15 +97,15 @@ describe('GET /api/admin/pg-runtime-status', () => {
 
   it('the override is read from the process environment: off when unset or not 1, on when 1', async () => {
     expect((await call('GET', PATH)).body.overrideEnabled).toBe(false)
-    vi.stubEnv('MARVEEN_PG_ALLOW_NEWER_DATABASE', '0')
+    vi.stubEnv('FLEET_PG_ALLOW_NEWER_DATABASE', '0')
     expect((await call('GET', PATH)).body.overrideEnabled).toBe(false)
-    vi.stubEnv('MARVEEN_PG_ALLOW_NEWER_DATABASE', '1')
+    vi.stubEnv('FLEET_PG_ALLOW_NEWER_DATABASE', '1')
     expect((await call('GET', PATH)).body.overrideEnabled).toBe(true)
   })
 
   it('the answer carries no URL, no password, and no marker value, even with the URL and the marker set', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', `postgres://user:placeholder-pass@${LEAK}.invalid/db`)
-    vi.stubEnv('MARVEEN_PG_CONFIGURED', '1')
+    vi.stubEnv('FLEET_PG_URL', `postgres://user:placeholder-pass@${LEAK}.invalid/db`)
+    vi.stubEnv('FLEET_PG_CONFIGURED', '1')
     const r = await call('GET', PATH)
     expect(r.status).toBe(200)
     expect(r.raw).not.toContain(LEAK)

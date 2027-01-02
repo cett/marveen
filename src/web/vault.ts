@@ -6,7 +6,7 @@ import { atomicWriteFileSync } from './atomic-write.js'
 import { isKeychainAvailable, keychainStore, keychainRetrieveStatus } from './keychain.js'
 import { logger } from '../logger.js'
 
-// Under STORE_DIR (MARVEEN_STORE_DIR when set, PROJECT_ROOT/store otherwise), like every other store file,
+// Under STORE_DIR (FLEET_STORE_DIR when set, PROJECT_ROOT/store otherwise), like every other store file,
 // so an isolated instance reads and writes its own vault instead of the worktree's.
 const VAULT_PATH = join(STORE_DIR, 'vault.json')
 const VAULT_KEY_PATH = join(STORE_DIR, '.vault-key')

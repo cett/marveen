@@ -181,8 +181,8 @@ describe('DELETE /api/backups/:name', () => {
     const stamp = '20260101-000000'
     fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
     fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.sha256`)
-    fsState.existing.add(`/repo/backups/marveen-${stamp}.dump`)
-    fsState.existing.add(`/repo/backups/marveen-${stamp}.dump.sha256`)
+    fsState.existing.add(`/repo/backups/fleet-${stamp}.dump`)
+    fsState.existing.add(`/repo/backups/fleet-${stamp}.dump.sha256`)
     const { ctx, status, body } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
@@ -190,16 +190,27 @@ describe('DELETE /api/backups/:name', () => {
     expect(fsState.unlinked.sort()).toEqual([
       `/repo/backups/claudeclaw-${stamp}.sha256`,
       `/repo/backups/claudeclaw-${stamp}.tar.gz`,
-      `/repo/backups/marveen-${stamp}.dump`,
-      `/repo/backups/marveen-${stamp}.dump.sha256`,
+      `/repo/backups/fleet-${stamp}.dump`,
+      `/repo/backups/fleet-${stamp}.dump.sha256`,
     ].sort())
+  })
+
+  it('leaves a pre-rename marveen-<stamp>.dump of the same run alone', async () => {
+    const stamp = '20260101-000000'
+    fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
+    fsState.existing.add(`/repo/backups/marveen-${stamp}.dump`)
+    fsState.existing.add(`/repo/backups/marveen-${stamp}.dump.sha256`)
+    const { ctx, status } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
+    await tryHandleBackups(ctx)
+    expect(status()).toBe(200)
+    expect(fsState.unlinked).toEqual([`/repo/backups/claudeclaw-${stamp}.tar.gz`])
   })
 
   it('deletes an archive that has no dump without touching anything else', async () => {
     const stamp = '20260101-000000'
     fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
-    fsState.existing.add(`/repo/backups/marveen-20260102-000000.dump`)
-    fsState.existing.add(`/repo/backups/marveen-20260102-000000.dump.sha256`)
+    fsState.existing.add(`/repo/backups/fleet-20260102-000000.dump`)
+    fsState.existing.add(`/repo/backups/fleet-20260102-000000.dump.sha256`)
     const { ctx, status } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
@@ -209,8 +220,9 @@ describe('DELETE /api/backups/:name', () => {
   it('leaves a foreign file that only looks like a dump untouched', async () => {
     const stamp = '20260101-000000'
     fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
-    fsState.existing.add(`/repo/backups/marveen-${stamp}.dump.bak`)
-    fsState.existing.add(`/repo/backups/marveen-${stamp}.sha256`)
+    fsState.existing.add(`/repo/backups/fleet-${stamp}.dump.bak`)
+    fsState.existing.add(`/repo/backups/fleet-${stamp}.sha256`)
+    fsState.existing.add(`/repo/backups/fleet-before-migration.dump`)
     const { ctx, status } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
@@ -220,19 +232,19 @@ describe('DELETE /api/backups/:name', () => {
   it('reports what is left when a removal fails part-way', async () => {
     const stamp = '20260101-000000'
     fsState.existing.add(`/repo/backups/claudeclaw-${stamp}.tar.gz`)
-    fsState.existing.add(`/repo/backups/marveen-${stamp}.dump`)
-    fsState.existing.add(`/repo/backups/marveen-${stamp}.dump.sha256`)
-    fsState.failUnlink.add(`/repo/backups/marveen-${stamp}.dump`)
+    fsState.existing.add(`/repo/backups/fleet-${stamp}.dump`)
+    fsState.existing.add(`/repo/backups/fleet-${stamp}.dump.sha256`)
+    fsState.failUnlink.add(`/repo/backups/fleet-${stamp}.dump`)
     const { ctx, status, body } = makeCtx('DELETE', `/api/backups/claudeclaw-${stamp}.tar.gz`)
     await tryHandleBackups(ctx)
     expect(status()).toBe(500)
     expect(body().error).toBe('internal_error')
-    expect(body().remaining).toEqual([`marveen-${stamp}.dump`])
-    expect(fsState.unlinked).toContain(`/repo/backups/marveen-${stamp}.dump.sha256`)
+    expect(body().remaining).toEqual([`fleet-${stamp}.dump`])
+    expect(fsState.unlinked).toContain(`/repo/backups/fleet-${stamp}.dump.sha256`)
   })
 
   it('refuses a traversal name before any path is built', async () => {
-    const { ctx, status } = makeCtx('DELETE', '/api/backups/..%2Fmarveen-20260101-000000.dump')
+    const { ctx, status } = makeCtx('DELETE', '/api/backups/..%2Ffleet-20260101-000000.dump')
     await tryHandleBackups(ctx)
     expect(status()).toBe(400)
     expect(fsState.unlinked).toEqual([])
@@ -243,13 +255,23 @@ describe('GET /api/backups -- dump per archive', () => {
   it('shows the dump name and size beside the archive, or null when there is none', async () => {
     fsState.existing.add('/repo/backups')
     fsState.dirFiles = ['claudeclaw-20260101-000000.tar.gz', 'claudeclaw-20260102-000000.tar.gz']
-    fsState.existing.add('/repo/backups/marveen-20260102-000000.dump')
+    fsState.existing.add('/repo/backups/fleet-20260102-000000.dump')
     const { ctx, status, body } = makeCtx('GET', '/api/backups')
     await tryHandleBackups(ctx)
     expect(status()).toBe(200)
     const byName = Object.fromEntries(body().backups.map((b: any) => [b.name, b.dump]))
-    expect(byName['claudeclaw-20260102-000000.tar.gz']).toEqual({ name: 'marveen-20260102-000000.dump', size: 1234 })
+    expect(byName['claudeclaw-20260102-000000.tar.gz']).toEqual({ name: 'fleet-20260102-000000.dump', size: 1234 })
     expect(byName['claudeclaw-20260101-000000.tar.gz']).toBeNull()
+  })
+
+  it('does not show a pre-rename marveen-<stamp>.dump as the archive dump', async () => {
+    fsState.existing.add('/repo/backups')
+    fsState.dirFiles = ['claudeclaw-20260102-000000.tar.gz']
+    fsState.existing.add('/repo/backups/marveen-20260102-000000.dump')
+    const { ctx, status, body } = makeCtx('GET', '/api/backups')
+    await tryHandleBackups(ctx)
+    expect(status()).toBe(200)
+    expect(body().backups[0].dump).toBeNull()
   })
 })
 

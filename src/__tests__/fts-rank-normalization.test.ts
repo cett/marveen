@@ -68,7 +68,7 @@ describe('the short document ranks first, with the same match count, on the work
 })
 
 // W3 (Rick): an accented query finds the unaccented and the accented spelling, on the three memory searches. The default
-// unicode61 tokenizer (SQLite) and the marveen_fts configuration (PostgreSQL) both fold the accent, so both engines agree.
+// unicode61 tokenizer (SQLite) and the fleet_fts configuration (PostgreSQL) both fold the accent, so both engines agree.
 describe('an accented query finds both spellings, on the memory searches', () => {
   it('searchMemories, searchAgentMemories and recallSearch find szerzo and szerző with the query szerző', async () => {
     const plain = await mem('accentprobe szerzo kozlemeny')

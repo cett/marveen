@@ -87,7 +87,7 @@ vi.mock('../web/agent-process.js', async () => {
 vi.mock('../web/channel-monitor.js', () => ({
   hardRestartMainAgentChannels: () => ({ ok: true }),
   lastMainRespawnAt: () => 0,
-  MARVEEN_POST_RESPAWN_GRACE_MS: 0,
+  FLEET_POST_RESPAWN_GRACE_MS: 0,
 }))
 vi.mock('../web/stuck-tool-call-watcher.js', () => ({ shouldDeferForRecentRespawn: () => false }))
 vi.mock('../web/agent-config.js', () => ({

@@ -95,11 +95,27 @@ describe('bootPgBackend: success', () => {
     })
   })
 
-  it('migrates a fresh database BEFORE the preflight: the migrations create the extensions the preflight demands', async () => {
+  // The provisioning creates the extensions, a migration does not: the preflight runs BEFORE the schema step (pg-boot.ts).
+  it('a fresh database WITHOUT the extensions refuses at "preflight" before any migration: the message names unaccent, and no schema_version exists', async () => {
+    const db = await emptyDb()
+    const err = await refusalOf(bootPgBackend({ url: db.appUrl, migrateUrl: db.url }))
+    expect(err).toBeInstanceOf(PgBootError)
+    expect(err!.step).toBe('preflight')
+    expect(err!.message).toMatch(/unaccent/)
+    expect(err!.message).not.toMatch(/dictionary/)
+    const c = new pg.Client({ connectionString: db.url })
+    await c.connect()
+    try {
+      expect((await c.query("SELECT to_regclass('public.schema_version') AS t")).rows[0].t).toBeNull()
+    } finally { await c.end() }
+  })
+
+  it('a fresh database with the provisioned extensions (unaccent and vector, created before the boot) boots and applies every file', async () => {
     const db = await emptyDb()
     // the admin URL is the migration URL here: only an admin may create the extensions (the owner-only run is the next describe).
     // The serving role is the app role (the role step refuses an admin), so what the admin's migrations create must be
     // readable by it: the admin's default privileges, for this database only, give it what the owner's do in the harness
+    await sql(db, 'CREATE EXTENSION unaccent', 'CREATE EXTENSION vector')
     await sql(db,
       `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${PG_TEST_APP_ROLE}`,
       `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${PG_TEST_APP_ROLE}`)

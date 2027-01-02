@@ -3,7 +3,7 @@
 //   const { dbx } = useTestDb()
 //   it('...', async () => { await dbx.run(...) })
 //
-// It runs on PostgreSQL and needs a throwaway server: MARVEEN_PG_TEST_URL (an admin URL), or `npm run test:local`.
+// It runs on PostgreSQL and needs a throwaway server: FLEET_PG_TEST_URL (an admin URL), or `npm run test:local`.
 // Without one every test of a file that calls useTestDb() FAILS (createPgTestDb throws); nothing is skipped.
 //
 // Before each test: every piece of state the db layer keeps outside the connection is reset (the db context carrier,
@@ -156,7 +156,7 @@ export function useTestDb(): { dbx: Dbx } {
     // loaded here, not at the top: a file that only imports resetDbTestState must not pull the PG harness in
     const { createPgTestDb } = await import('./pg-test-db.js')
     current = await createPgTestDb()
-    // MARVEEN_TEST_PG_ROLE=app: the same tests as the role the dashboard runs as (pg-app-role.ts), the admin pool otherwise
+    // FLEET_TEST_PG_ROLE=app: the same tests as the role the dashboard runs as (pg-app-role.ts), the admin pool otherwise
     useDbxBackend(createPgDbx(testPgRole() === 'app' ? withDefaultSystemContext(current.appPool) : current.pool))
     ownerDdlPool = current.ownerPool
     seedAdminDbx = createPgDbx(current.pool) as unknown as Dbx

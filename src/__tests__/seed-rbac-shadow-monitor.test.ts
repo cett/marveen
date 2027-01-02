@@ -14,13 +14,13 @@ const HOME = vi.hoisted(() => {
   const dir = fs.mkdtempSync(path.join((require('node:os') as typeof import('node:os')).tmpdir(), 'seed-rbac-'))
   const previous = process.env['HOME']
   process.env['HOME'] = dir
-  process.env['MARVEEN_STORE_DIR'] = path.join(dir, 'store')
+  process.env['FLEET_STORE_DIR'] = path.join(dir, 'store')
   return { dir, previous }
 })
 
 afterAll(() => {
   if (HOME.previous === undefined) delete process.env['HOME']; else process.env['HOME'] = HOME.previous
-  delete process.env['MARVEEN_STORE_DIR']
+  delete process.env['FLEET_STORE_DIR']
   rmSync(HOME.dir, { recursive: true, force: true })
 })
 
@@ -71,7 +71,7 @@ describe('rbac-shadow-monitor seed shape', () => {
   it('renders to a command that points at an existing script with the 24 h window', () => {
     const rendered = JSON.parse(render(join(SEED, 'task-config.json'), '/opt/marveen')) as SeedConfig
     expect(rendered.command).not.toContain('{{')
-    expect(rendered.command).toContain("MARVEEN_DASHBOARD_BASE='http://localhost:4567'")
+    expect(rendered.command).toContain("FLEET_DASHBOARD_BASE='http://localhost:4567'")
     expect(rendered.command).toContain("python3 '/opt/marveen/scripts/rbac-shadow-summary.py'")
     expect(rendered.command).toContain('--hours 24')
     expect(existsSync(join(ROOT, 'scripts', 'rbac-shadow-summary.py'))).toBe(true)

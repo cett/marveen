@@ -95,7 +95,7 @@ class TestRolloutCheck(unittest.TestCase):
                 json.dump(settings, f)
 
     def run_check(self, *extra, main="main-a", base=None):
-        env = dict(os.environ, MAIN_AGENT_ID=main, HOME=self.root, MARVEEN_DASHBOARD_BASE=base or self.base)
+        env = dict(os.environ, MAIN_AGENT_ID=main, HOME=self.root, FLEET_DASHBOARD_BASE=base or self.base)
         p = subprocess.run([sys.executable, "-B", SCRIPT, "--root", self.root, "--json", *extra], capture_output=True,
                            text=True, env=env)
         return p.returncode, json.loads(p.stdout)

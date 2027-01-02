@@ -115,14 +115,14 @@ trap 'on_error $LINENO' ERR
 clear
 echo ""
 echo -e "${BOLD}  ▐▛███▜▌   ${PRODUCT_NAME}${NC}"
-if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
   echo -e "${BOLD} ▝▜█████▛▘  Your AI team, running while you sleep.${NC}"
 else
   echo -e "${BOLD} ▝▜█████▛▘  $(_t tagline)${NC}"
 fi
 echo -e "${DIM}   ▘▘ ▝▝${NC}"
 echo ""
-if [[ "${MARVEEN_LANG:-hu}" == "en" ]]; then
+if [[ "${FLEET_LANG:-hu}" == "en" ]]; then
   echo -e "${DIM}  Setup wizard - macOS${NC}"
 else
   echo -e "${DIM}$(_t macos.wizard_title)${NC}"
@@ -715,7 +715,7 @@ BOT_NAME_SED="$(sed_escape_value "$BOT_NAME")"
 # agent_id, API routing). An existing install keeps its own id whatever the name
 # is now; only a fresh install derives it from the name (see main_agent_id_for).
 MAIN_AGENT_ID="$(main_agent_id_for "$BOT_NAME" "$INSTALL_DIR/.env")" || fail "$(_t main_agent_id_invalid)"
-if [ "$MAIN_AGENT_ID" != "marveen" ]; then
+if [ "$MAIN_AGENT_ID" != "fleetward" ]; then
   echo -e "  ${DIM}$(_t macos.agent_id_info)${MAIN_AGENT_ID}${NC}"
 fi
 
@@ -1336,7 +1336,7 @@ cat > "$PLIST_DIR/${DASHBOARD_PLIST}.plist" << PLISTEOF
   <true/>
   <key>KeepAlive</key>
   <true/>
-  <!-- launchd has no "do not restart on exit 78". A PostgreSQL-only build that finds no MARVEEN_PG_URL refuses to boot on
+  <!-- launchd has no "do not restart on exit 78". A PostgreSQL-only build that finds no FLEET_PG_URL refuses to boot on
        purpose (exit 78, the message is in dashboard.error.log); KeepAlive starts it again, and the loop is expected until the
        URL is set. 30 seconds keeps that loop quiet (the channels unit uses the same value). -->
   <key>ThrottleInterval</key>

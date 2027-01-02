@@ -3,7 +3,7 @@
 // purge marker, so the expected answer is the named refusal of the decision itself: reaching it means that every import of
 // the runner and of the script loaded and the snapshot was read from PostgreSQL. The decision over stored values is in
 // backup-keep-app-role.pg.test.ts.
-// Runs through `npm run test:pg` (MARVEEN_PG_TEST_URL).
+// Runs through `npm run test:pg` (FLEET_PG_TEST_URL).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -42,7 +42,7 @@ const run = (args: string[], url: string) => spawnSync(TSX, ['--import', hook, .
   encoding: 'utf-8',
   timeout: 60_000,
   env: {
-    PATH: process.env.PATH, HOME: dir, MARVEEN_PG_URL: url, MARVEEN_STORE_DIR: join(dir, 'store'),
+    PATH: process.env.PATH, HOME: dir, FLEET_PG_URL: url, FLEET_STORE_DIR: join(dir, 'store'),
     CLAUDECLAW_ENV_DIR: dir, SECRET_MOUNT_DIR: join(dir, 'mount'),
   },
 })

@@ -1,7 +1,7 @@
 // The roles of the PG test harness (src/__tests__/helpers/pg-test-db.ts): the template is built the way production will
 // build it (an owner role holds the objects and runs the migrations, an app role serves with DML rights only), and the
 // harness hands out an app-role pool next to the admin pool. Catalog cells, no data: what the roles ARE, before any
-// policy exists. `npm run test:pg` (a real server, MARVEEN_PG_TEST_URL).
+// policy exists. `npm run test:pg` (a real server, FLEET_PG_TEST_URL).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

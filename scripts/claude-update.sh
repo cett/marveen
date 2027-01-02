@@ -26,7 +26,7 @@
 #     without AVX and would kill every session.
 #
 # Test hooks (env, used by src/__tests__/claude-update-script.test.ts):
-#   MARVEEN_STORE_DIR        state/lock dir (default <install>/store)
+#   FLEET_STORE_DIR        state/lock dir (default <install>/store)
 #   CLAUDE_UPDATE_CLAUDE_BIN claude binary to use (default: first on PATH)
 #   CLAUDE_UPDATE_NPM        npm binary to use (default: first on PATH)
 #   CLAUDE_UPDATE_AVXLESS    1/0 forces the AVX-less verdict (default: /proc/cpuinfo)
@@ -40,7 +40,7 @@ export PATH="/opt/homebrew/bin:$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:$HO
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="$(cd "$HERE/.." && pwd)"
-STORE_DIR="${MARVEEN_STORE_DIR:-$INSTALL_DIR/store}"
+STORE_DIR="${FLEET_STORE_DIR:-$INSTALL_DIR/store}"
 STATE_FILE="$STORE_DIR/claude-update.json"
 LOCK_DIR="$STORE_DIR/claude-update.lock"
 PIN_FILE="$STORE_DIR/claude-pin"

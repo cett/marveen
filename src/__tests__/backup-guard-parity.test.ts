@@ -19,13 +19,13 @@ interface Fixture {
   name: string
   /** the secret mount file content (null: no file) */
   mount?: string | null
-  /** the MARVEEN_PG_URL environment variable (undefined: not set) */
+  /** the FLEET_PG_URL environment variable (undefined: not set) */
   env?: string
   /** the .env file content (null: no file) */
   dotenv?: string | null
   /** the .env is present but cannot be read */
   unreadableDotenv?: boolean
-  /** the marker MARVEEN_PG_CONFIGURED=1 */
+  /** the marker FLEET_PG_CONFIGURED=1 */
   marker?: boolean
 }
 
@@ -34,20 +34,20 @@ const FIXTURES: Fixture[] = [
   { name: 'mount blank', mount: '   \n' },
   { name: 'environment with a URL', env: URL },
   { name: 'environment whitespace', env: '   ' },
-  { name: '.env with a URL', dotenv: `MARVEEN_PG_URL=${URL}\n` },
-  { name: '.env with a quoted URL', dotenv: `MARVEEN_PG_URL="${URL}"\n` },
-  { name: '.env blank value', dotenv: 'MARVEEN_PG_URL=   \n' },
-  { name: '.env with leading spaces before the key', dotenv: `  MARVEEN_PG_URL=${URL}\n` },
-  { name: '.env with a tab before the key', dotenv: `\tMARVEEN_PG_URL=${URL}\n` },
-  { name: '.env with spaces around the equals sign', dotenv: `MARVEEN_PG_URL = ${URL}\n` },
+  { name: '.env with a URL', dotenv: `FLEET_PG_URL=${URL}\n` },
+  { name: '.env with a quoted URL', dotenv: `FLEET_PG_URL="${URL}"\n` },
+  { name: '.env blank value', dotenv: 'FLEET_PG_URL=   \n' },
+  { name: '.env with leading spaces before the key', dotenv: `  FLEET_PG_URL=${URL}\n` },
+  { name: '.env with a tab before the key', dotenv: `\tFLEET_PG_URL=${URL}\n` },
+  { name: '.env with spaces around the equals sign', dotenv: `FLEET_PG_URL = ${URL}\n` },
   { name: 'marker only', marker: true },
   { name: 'a readable .env without a URL, and the marker only', dotenv: 'OTHER_KEY=1\n', marker: true },
-  { name: '.env value is an empty double-quoted pair', dotenv: 'MARVEEN_PG_URL=""\n' },
-  { name: '.env value is an empty single-quoted pair', dotenv: "MARVEEN_PG_URL=''\n" },
-  { name: '.env with CRLF line endings', dotenv: `MARVEEN_PG_URL=${URL}\r\n` },
-  { name: '.env with a commented line', dotenv: `# MARVEEN_PG_URL=${URL}\n` },
-  { name: '.env: a URL then a blank value (the last one wins: not PostgreSQL)', dotenv: `MARVEEN_PG_URL=${URL}\nMARVEEN_PG_URL=\n` },
-  { name: '.env: a blank value then a URL (the last one wins: PostgreSQL)', dotenv: `MARVEEN_PG_URL=\nMARVEEN_PG_URL=${URL}\n` },
+  { name: '.env value is an empty double-quoted pair', dotenv: 'FLEET_PG_URL=""\n' },
+  { name: '.env value is an empty single-quoted pair', dotenv: "FLEET_PG_URL=''\n" },
+  { name: '.env with CRLF line endings', dotenv: `FLEET_PG_URL=${URL}\r\n` },
+  { name: '.env with a commented line', dotenv: `# FLEET_PG_URL=${URL}\n` },
+  { name: '.env: a URL then a blank value (the last one wins: not PostgreSQL)', dotenv: `FLEET_PG_URL=${URL}\nFLEET_PG_URL=\n` },
+  { name: '.env: a blank value then a URL (the last one wins: PostgreSQL)', dotenv: `FLEET_PG_URL=\nFLEET_PG_URL=${URL}\n` },
   { name: 'all absent', mount: null, dotenv: null },
   { name: 'unreadable .env with the marker', unreadableDotenv: true, marker: true },
   { name: 'unreadable .env without the marker', unreadableDotenv: true, divergent: true },
@@ -61,9 +61,9 @@ let root: string
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'guard-parity-'))
-  vi.stubEnv('MARVEEN_PG_URL', '')
-  vi.stubEnv('MARVEEN_PG_CONFIGURED', '')
-  vi.stubEnv('MARVEEN_PG_ALLOW_NEWER_DATABASE', '')
+  vi.stubEnv('FLEET_PG_URL', '')
+  vi.stubEnv('FLEET_PG_CONFIGURED', '')
+  vi.stubEnv('FLEET_PG_ALLOW_NEWER_DATABASE', '')
 })
 
 afterEach(() => {
@@ -76,12 +76,12 @@ function materialise(f: Fixture): { mountDir: string; installRoot: string } {
   const dir = mkdtempSync(join(root, 'case-'))
   const mountDir = join(dir, 'secrets')
   mkdirSync(mountDir)
-  if (f.mount !== undefined && f.mount !== null) writeFileSync(join(mountDir, 'MARVEEN_PG_URL'), f.mount)
+  if (f.mount !== undefined && f.mount !== null) writeFileSync(join(mountDir, 'FLEET_PG_URL'), f.mount)
   const installRoot = join(dir, 'install')
   mkdirSync(installRoot)
   if (f.dotenv !== undefined && f.dotenv !== null) writeFileSync(join(installRoot, '.env'), f.dotenv)
   if (f.unreadableDotenv) {
-    writeFileSync(join(installRoot, '.env'), `MARVEEN_PG_URL=${URL}\n`)
+    writeFileSync(join(installRoot, '.env'), `FLEET_PG_URL=${URL}\n`)
     chmodSync(join(installRoot, '.env'), 0o000)
   }
   return { mountDir, installRoot }
@@ -92,8 +92,8 @@ function shellAnswer(copyFile: string, extract: (t: string) => string, f: Fixtur
   const text = readFileSync(join(INSTALL, copyFile), 'utf-8')
   const fn = extract(text)
   const env: Record<string, string> = { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', SECRET_MOUNT_DIR: mountDir }
-  if (f.env !== undefined) env.MARVEEN_PG_URL = f.env
-  if (f.marker) env.MARVEEN_PG_CONFIGURED = '1'
+  if (f.env !== undefined) env.FLEET_PG_URL = f.env
+  if (f.marker) env.FLEET_PG_CONFIGURED = '1'
   const script = `${fn}\npg_configured "${installRoot}" && echo PG || echo SQLite\n`
   const run = spawnSync('bash', ['-c', script], { env, encoding: 'utf-8' })
   return run.stdout.trim()
@@ -104,12 +104,12 @@ async function appAnswer(f: Fixture, mountDir: string, installRoot: string): Pro
   vi.resetModules()
   process.env.SECRET_MOUNT_DIR = mountDir
   process.env.CLAUDECLAW_ENV_DIR = installRoot
-  if (f.env !== undefined) process.env.MARVEEN_PG_URL = f.env
-  else delete process.env.MARVEEN_PG_URL
-  if (f.marker) process.env.MARVEEN_PG_CONFIGURED = '1'
-  else delete process.env.MARVEEN_PG_CONFIGURED
+  if (f.env !== undefined) process.env.FLEET_PG_URL = f.env
+  else delete process.env.FLEET_PG_URL
+  if (f.marker) process.env.FLEET_PG_CONFIGURED = '1'
+  else delete process.env.FLEET_PG_CONFIGURED
   const url = await import('../db/pg/url.js')
-  const marker = process.env.MARVEEN_PG_CONFIGURED === '1'
+  const marker = process.env.FLEET_PG_CONFIGURED === '1'
   let resolved: boolean
   try { resolved = url.resolvePgUrl() !== undefined } catch (err) {
     if (!(err instanceof url.PgUnreadableError)) throw err

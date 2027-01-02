@@ -39,8 +39,8 @@ afterAll(async () => {
 /** One run of a real entry; the environment carries the application URL, never the owner URL, and no shared token. */
 function cli(entry: string[], args: string[], pgUrl: string = db.appUrl) {
   return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
-    const env: NodeJS.ProcessEnv = { ...process.env, MARVEEN_STORE_DIR: storeDir, MARVEEN_PG_URL: pgUrl, CLAUDECLAW_ENV_DIR: envDir, DASHBOARD_TOKEN: '' }
-    delete env['MARVEEN_PG_MIGRATE_URL']
+    const env: NodeJS.ProcessEnv = { ...process.env, FLEET_STORE_DIR: storeDir, FLEET_PG_URL: pgUrl, CLAUDECLAW_ENV_DIR: envDir, DASHBOARD_TOKEN: '' }
+    delete env['FLEET_PG_MIGRATE_URL']
     const p = spawn(TSX, [...entry, ...args], { cwd: ROOT, env })
     let stdout = ''
     let stderr = ''
@@ -102,7 +102,7 @@ describe('npm run agent-tokens on PostgreSQL (the real script, a child process)'
 
   it('a failed config snapshot load is one Error line on stderr and exit 1, with no stack trace', async () => {
     // nothing listens on port 1: the snapshot load fails before the body is imported
-    const out = await cli(DIRECT, ['list'], 'postgres://marveen_app@127.0.0.1:1/marveen')
+    const out = await cli(DIRECT, ['list'], 'postgres://fleet_app@127.0.0.1:1/marveen')
     expect(out.status).toBe(1)
     expect(out.stderr).toMatch(/^Error: /m)
     expect(out.stderr).not.toMatch(/^\s+at /m)

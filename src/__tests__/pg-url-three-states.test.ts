@@ -6,7 +6,7 @@
 // The error names the layer and the errno code only: never a path, a value or a byte of a file.
 //
 // The unit cells load the modules in a fresh graph (the mount directory is read when secret-resolver.ts loads). The process
-// cells run the three operator CLIs as child processes with a clean environment and no MARVEEN_STORE_DIR (naming a store is the
+// cells run the three operator CLIs as child processes with a clean environment and no FLEET_STORE_DIR (naming a store is the
 // caller-named exemption, a different rule). They run from a private copy of the sources: its install store must not appear.
 //
 // Privacy: neutral fixtures only (host-a, user-a, secret-a, db-a).
@@ -34,10 +34,10 @@ beforeEach(() => {
   mkdirSync(envDir)
   vi.stubEnv('CLAUDECLAW_ENV_DIR', envDir)
   vi.stubEnv('SECRET_MOUNT_DIR', mount)
-  vi.stubEnv('MARVEEN_PG_URL', '')
-  vi.stubEnv('MARVEEN_PG_MIGRATE_URL', '')
-  vi.stubEnv('MARVEEN_PG_CONFIGURED', '')
-  vi.stubEnv('MARVEEN_STORE_DIR', join(root, 'store'))
+  vi.stubEnv('FLEET_PG_URL', '')
+  vi.stubEnv('FLEET_PG_MIGRATE_URL', '')
+  vi.stubEnv('FLEET_PG_CONFIGURED', '')
+  vi.stubEnv('FLEET_STORE_DIR', join(root, 'store'))
   mkdirSync(join(root, 'store'))
 })
 
@@ -61,46 +61,46 @@ const putEnvFile = (text: string) => writeFileSync(join(envDir, '.env'), text)
 
 describe('the secret layer: found, absent, unreadable', () => {
   it('found: the trimmed content of the key file', async () => {
-    putSecret('MARVEEN_PG_URL', `  ${URL_FILE}\n`)
+    putSecret('FLEET_PG_URL', `  ${URL_FILE}\n`)
     const { secret } = await load()
-    expect(secret.readSecretLayer('MARVEEN_PG_URL')).toEqual({ state: 'found', value: URL_FILE })
+    expect(secret.readSecretLayer('FLEET_PG_URL')).toEqual({ state: 'found', value: URL_FILE })
   })
 
   it('absent: the key file is missing while its mount directory exists', async () => {
     const { secret } = await load()
-    expect(secret.readSecretLayer('MARVEEN_PG_URL')).toEqual({ state: 'absent' })
+    expect(secret.readSecretLayer('FLEET_PG_URL')).toEqual({ state: 'absent' })
   })
 
   it('absent: an empty key file (a non-atomic write in progress is not a reason to loop)', async () => {
-    putSecret('MARVEEN_PG_URL', '  \n')
+    putSecret('FLEET_PG_URL', '  \n')
     const { secret } = await load()
-    expect(secret.readSecretLayer('MARVEEN_PG_URL')).toEqual({ state: 'absent' })
+    expect(secret.readSecretLayer('FLEET_PG_URL')).toEqual({ state: 'absent' })
   })
 
   it('unreadable: the configured mount directory does not exist (the mount is not ready), code ENOENT', async () => {
     rmSync(mount, { recursive: true, force: true })
     const { secret } = await load()
-    expect(secret.readSecretLayer('MARVEEN_PG_URL')).toEqual({ state: 'unreadable', code: 'ENOENT' })
+    expect(secret.readSecretLayer('FLEET_PG_URL')).toEqual({ state: 'unreadable', code: 'ENOENT' })
   })
 
   it('unreadable: the key path is a directory (EISDIR)', async () => {
-    mkdirSync(join(mount, 'MARVEEN_PG_URL'))
+    mkdirSync(join(mount, 'FLEET_PG_URL'))
     const { secret } = await load()
-    expect(secret.readSecretLayer('MARVEEN_PG_URL')).toEqual({ state: 'unreadable', code: 'EISDIR' })
+    expect(secret.readSecretLayer('FLEET_PG_URL')).toEqual({ state: 'unreadable', code: 'EISDIR' })
   })
 
   it('unreadable: the mount path is a file (ENOTDIR)', async () => {
     rmSync(mount, { recursive: true, force: true })
     writeFileSync(mount, 'not a directory')
     const { secret } = await load()
-    expect(secret.readSecretLayer('MARVEEN_PG_URL')).toEqual({ state: 'unreadable', code: 'ENOTDIR' })
+    expect(secret.readSecretLayer('FLEET_PG_URL')).toEqual({ state: 'unreadable', code: 'ENOTDIR' })
   })
 
   it.skipIf(IS_ROOT)('unreadable: the key file exists and is not readable (EACCES)', async () => {
-    putSecret('MARVEEN_PG_URL', URL_FILE)
-    chmodSync(join(mount, 'MARVEEN_PG_URL'), 0o000)
+    putSecret('FLEET_PG_URL', URL_FILE)
+    chmodSync(join(mount, 'FLEET_PG_URL'), 0o000)
     const { secret } = await load()
-    expect(secret.readSecretLayer('MARVEEN_PG_URL')).toEqual({ state: 'unreadable', code: 'EACCES' })
+    expect(secret.readSecretLayer('FLEET_PG_URL')).toEqual({ state: 'unreadable', code: 'EACCES' })
   })
 
   it('no configured mount at all: a missing default directory is absent, so the .env layer answers as before', async () => {
@@ -109,41 +109,41 @@ describe('the secret layer: found, absent, unreadable', () => {
     delete process.env['SECRET_MOUNT_DIR']
     if (existsSync('/run/secrets')) return
     const { secret } = await load()
-    expect(secret.readSecretLayer('MARVEEN_PG_URL')).toEqual({ state: 'absent' })
+    expect(secret.readSecretLayer('FLEET_PG_URL')).toEqual({ state: 'absent' })
   })
 
   it('resolveSecret (the config snapshot reader) answers undefined for both absent and unreadable, as before', async () => {
     rmSync(mount, { recursive: true, force: true })
     const { secret } = await load()
-    expect(secret.resolveSecret('MARVEEN_PG_URL')).toBeUndefined()
+    expect(secret.resolveSecret('FLEET_PG_URL')).toBeUndefined()
   })
 })
 
 describe('the .env layer: found, absent, unreadable', () => {
   it('found: the key is in the file', async () => {
-    putEnvFile(`MARVEEN_PG_URL=${URL_FILE}\n`)
+    putEnvFile(`FLEET_PG_URL=${URL_FILE}\n`)
     const { env } = await load()
-    expect(env.readEnvFileLayer('MARVEEN_PG_URL')).toEqual({ state: 'found', value: URL_FILE })
+    expect(env.readEnvFileLayer('FLEET_PG_URL')).toEqual({ state: 'found', value: URL_FILE })
   })
 
   it('absent: no .env file, a missing key, or an empty value', async () => {
     const { env } = await load()
-    expect(env.readEnvFileLayer('MARVEEN_PG_URL')).toEqual({ state: 'absent' })
-    putEnvFile('OTHER=1\nMARVEEN_PG_URL=\n')
-    expect(env.readEnvFileLayer('MARVEEN_PG_URL')).toEqual({ state: 'absent' })
+    expect(env.readEnvFileLayer('FLEET_PG_URL')).toEqual({ state: 'absent' })
+    putEnvFile('OTHER=1\nFLEET_PG_URL=\n')
+    expect(env.readEnvFileLayer('FLEET_PG_URL')).toEqual({ state: 'absent' })
   })
 
   it('unreadable: the .env path cannot be read (EISDIR), and the errno code is all the answer carries', async () => {
     mkdirSync(join(envDir, '.env'))
     const { env } = await load()
-    expect(env.readEnvFileLayer('MARVEEN_PG_URL')).toEqual({ state: 'unreadable', code: 'EISDIR' })
+    expect(env.readEnvFileLayer('FLEET_PG_URL')).toEqual({ state: 'unreadable', code: 'EISDIR' })
   })
 })
 
 describe('precedence: the secret mount, then the environment, then .env; an unreadable layer stops the lookup', () => {
   it('the secret mount unreadable and a URL in .env: UNREADABLE, never the .env URL', async () => {
     rmSync(mount, { recursive: true, force: true })
-    putEnvFile(`MARVEEN_PG_URL=${URL_ENV}\n`)
+    putEnvFile(`FLEET_PG_URL=${URL_ENV}\n`)
     const { url } = await load()
     let caught: unknown
     try { url.resolvePgUrl() } catch (err) { caught = err }
@@ -154,7 +154,7 @@ describe('precedence: the secret mount, then the environment, then .env; an unre
 
   it('the error names the layer and the code only: no URL, no secret path, no file content', async () => {
     rmSync(mount, { recursive: true, force: true })
-    putEnvFile(`MARVEEN_PG_URL=${URL_ENV}\n`)
+    putEnvFile(`FLEET_PG_URL=${URL_ENV}\n`)
     const { url } = await load()
     let message = ''
     try { url.resolvePgUrl() } catch (err) { message = (err as Error).message }
@@ -166,28 +166,28 @@ describe('precedence: the secret mount, then the environment, then .env; an unre
   })
 
   it('the secret mount absent and a URL in .env: the .env URL wins', async () => {
-    putEnvFile(`MARVEEN_PG_URL=${URL_ENV}\n`)
+    putEnvFile(`FLEET_PG_URL=${URL_ENV}\n`)
     const { url } = await load()
     expect(url.resolvePgUrl()).toBe(URL_ENV)
   })
 
   it('the secret mount found wins over the environment and .env', async () => {
-    putSecret('MARVEEN_PG_URL', URL_FILE)
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
-    putEnvFile(`MARVEEN_PG_URL=${URL_ENV}\n`)
+    putSecret('FLEET_PG_URL', URL_FILE)
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
+    putEnvFile(`FLEET_PG_URL=${URL_ENV}\n`)
     const { url } = await load()
     expect(url.resolvePgUrl()).toBe(URL_FILE)
   })
 
   it('an environment variable that is set wins over .env, whatever .env holds', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
-    putEnvFile(`MARVEEN_PG_URL=${URL_FILE}\n`)
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
+    putEnvFile(`FLEET_PG_URL=${URL_FILE}\n`)
     const { url } = await load()
     expect(url.resolvePgUrl()).toBe(URL_ENV)
   })
 
   it('an environment variable that is set stops the lookup before an unreadable .env is read', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
     mkdirSync(join(envDir, '.env'))
     const { url } = await load()
     expect(url.resolvePgUrl()).toBe(URL_ENV)
@@ -239,7 +239,7 @@ describe('the boot wait for an unreadable layer (dashboard and coordinator)', ()
         tries += 1
         if (tries === 2) {
           mkdirSync(mount)
-          putSecret('MARVEEN_PG_URL', URL_FILE)
+          putSecret('FLEET_PG_URL', URL_FILE)
         }
         return Promise.resolve()
       },
@@ -281,7 +281,7 @@ describe('the boot wait for an unreadable layer (dashboard and coordinator)', ()
 })
 
 // The operator CLIs (agent-tokens, dashboard-user, regen-skills) refuse before their bodies, and exit at once when a layer is
-// unreadable. Clean environment: no URL, the caller's HOME and .env directory are empty, no MARVEEN_STORE_DIR.
+// unreadable. Clean environment: no URL, the caller's HOME and .env directory are empty, no FLEET_STORE_DIR.
 //
 // They run from a private copy of the sources, so their install store is <copy>/store and nobody else writes there. The
 // checkout's own store/ is shared by every test file running in parallel (some create and remove it on purpose), so a
@@ -342,7 +342,7 @@ describe.each([
 describe('config.ts under an unreadable layer: a named refusal, no fall-through to a lower layer', () => {
   it('an unreadable secret mount with a URL in .env: reading a config key throws PgUnreadableError, and the .env URL is not used', async () => {
     rmSync(mount, { recursive: true, force: true })
-    putEnvFile(`MARVEEN_PG_URL=${URL_ENV}\n`)
+    putEnvFile(`FLEET_PG_URL=${URL_ENV}\n`)
     vi.resetModules()
     // config.ts reads the system config when it loads, so the refusal comes out of the import itself
     let caught: unknown
@@ -357,7 +357,7 @@ describe('config.ts under an unreadable layer: a named refusal, no fall-through 
 describe('an empty secret mount directory fails closed', () => {
   it('SECRET_MOUNT_DIR set to an empty string: UNREADABLE (EMPTY_MOUNT_DIR), the .env URL is not used', async () => {
     vi.stubEnv('SECRET_MOUNT_DIR', '')
-    putEnvFile(`MARVEEN_PG_URL=${URL_ENV}\n`)
+    putEnvFile(`FLEET_PG_URL=${URL_ENV}\n`)
     const { url } = await load()
     let caught: unknown
     try { url.resolvePgUrl() } catch (err) { caught = err }

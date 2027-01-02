@@ -68,9 +68,9 @@ beforeEach(() => {
   for (const d of [envDir, secretDir, storeDir]) mkdirSync(d)
   vi.stubEnv('CLAUDECLAW_ENV_DIR', envDir)
   vi.stubEnv('SECRET_MOUNT_DIR', secretDir)
-  vi.stubEnv('MARVEEN_STORE_DIR', storeDir)
-  vi.stubEnv('MARVEEN_PG_URL', '')
-  vi.stubEnv('MARVEEN_PG_CONFIGURED', '')
+  vi.stubEnv('FLEET_STORE_DIR', storeDir)
+  vi.stubEnv('FLEET_PG_URL', '')
+  vi.stubEnv('FLEET_PG_CONFIGURED', '')
 })
 
 afterEach(() => {
@@ -128,7 +128,7 @@ describe('initDatabaseAsync: the four-row boot table', () => {
     expect(err!.name).toBe('PgOnlyRefusedError')
     expect(err!.reason).toBe('no-url')
     expect(err!.exitCode).toBe(78)
-    expect(err!.message).toContain('MARVEEN_PG_URL is not set')
+    expect(err!.message).toContain('FLEET_PG_URL is not set')
     expect(err!.message).toContain('No database was created')
     expect(listing()).toEqual([])
   })
@@ -148,7 +148,7 @@ describe('initDatabaseAsync: the four-row boot table', () => {
   })
 
   it('a configured-but-unreadable install (the child of a scrubbed process) refuses and creates nothing', async () => {
-    vi.stubEnv('MARVEEN_PG_CONFIGURED', '1')
+    vi.stubEnv('FLEET_PG_CONFIGURED', '1')
     const { db } = await load()
     await expect(db.initDatabaseAsync()).rejects.toMatchObject({ name: 'SqliteEntryRefusedError', exitCode: 78 })
     expect(listing()).toEqual([])
@@ -156,18 +156,18 @@ describe('initDatabaseAsync: the four-row boot table', () => {
 
   it('row 1: a resolvable URL passes the rule (the PostgreSQL boot is what runs next), whichever layer holds it', async () => {
     const { url } = await load()
-    vi.stubEnv('MARVEEN_PG_URL', URL_A)
+    vi.stubEnv('FLEET_PG_URL', URL_A)
     expect(() => url.assertPgOnlyEntry('test')).not.toThrow()
-    vi.stubEnv('MARVEEN_PG_URL', '')
-    writeFileSync(join(envDir, '.env'), `MARVEEN_PG_URL=${URL_A}\n`)
+    vi.stubEnv('FLEET_PG_URL', '')
+    writeFileSync(join(envDir, '.env'), `FLEET_PG_URL=${URL_A}\n`)
     expect(() => url.assertPgOnlyEntry('test')).not.toThrow()
     rmSync(join(envDir, '.env'))
-    writeFileSync(join(secretDir, 'MARVEEN_PG_URL'), URL_A)
+    writeFileSync(join(secretDir, 'FLEET_PG_URL'), URL_A)
     expect(() => url.assertPgOnlyEntry('test')).not.toThrow()
   })
 
   it('a blank or whitespace-only URL counts as absent and refuses', async () => {
-    writeFileSync(join(envDir, '.env'), 'MARVEEN_PG_URL=   \n')
+    writeFileSync(join(envDir, '.env'), 'FLEET_PG_URL=   \n')
     const { url } = await load()
     expect(() => url.assertPgOnlyEntry('test')).toThrow(/PostgreSQL-only/)
   })
@@ -183,12 +183,12 @@ describe('initDatabaseAsync: the four-row boot table', () => {
 })
 
 describe('the operator CLIs and scripts: the same rule, one named exemption', () => {
-  it('without a named store the rule applies; with MARVEEN_STORE_DIR named (a throw-away store) the CLI may run', async () => {
+  it('without a named store the rule applies; with FLEET_STORE_DIR named (a throw-away store) the CLI may run', async () => {
     const { url } = await load()
     // named store: exempt (a throw-away store of the caller's own; no database is opened)
     expect(() => url.assertPgOnlyCliEntry('agent-tokens')).not.toThrow()
     // the variable unset: the install's own store, never exempt
-    vi.stubEnv('MARVEEN_STORE_DIR', '')
+    vi.stubEnv('FLEET_STORE_DIR', '')
     expect(() => url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
   })
 
@@ -201,28 +201,28 @@ describe('the operator CLIs and scripts: the same rule, one named exemption', ()
     const madeStore = !existsSync(installStore)
     if (madeStore) mkdirSync(installStore)
     try {
-      vi.stubEnv('MARVEEN_STORE_DIR', installStore)
+      vi.stubEnv('FLEET_STORE_DIR', installStore)
       let mod = await load()
       expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
       const link = join(root, 'store-link')
       symlinkSync(installStore, link)
-      vi.stubEnv('MARVEEN_STORE_DIR', link)
+      vi.stubEnv('FLEET_STORE_DIR', link)
       mod = await load()
       expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
       // a trailing slash is the same directory too
-      vi.stubEnv('MARVEEN_STORE_DIR', `${installStore}/`)
+      vi.stubEnv('FLEET_STORE_DIR', `${installStore}/`)
       mod = await load()
       expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
       // a case-folded spelling is the same directory on a case-insensitive file system (macOS default), where realpathSync keeps the
       // spelling it was given: the comparison is by device+inode, not by string. Only where the file system folds case.
       const upper = join(ROOT, 'STORE')
       if (existsSync(upper) && statSync(upper).ino === statSync(installStore).ino) {
-        vi.stubEnv('MARVEEN_STORE_DIR', upper)
+        vi.stubEnv('FLEET_STORE_DIR', upper)
         mod = await load()
         expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).toThrow(/PostgreSQL-only|PostgreSQL install marker/)
       }
       // a store of its own (a scratch directory, or one that does not exist yet) stays exempt
-      vi.stubEnv('MARVEEN_STORE_DIR', join(root, 'does-not-exist-yet'))
+      vi.stubEnv('FLEET_STORE_DIR', join(root, 'does-not-exist-yet'))
       mod = await load()
       expect(() => mod.url.assertPgOnlyCliEntry('agent-tokens')).not.toThrow()
     } finally {
@@ -238,8 +238,8 @@ describe('the operator CLIs and scripts: the same rule, one named exemption', ()
   })
 
   it('a URL makes the rule pass for the CLI too', async () => {
-    vi.stubEnv('MARVEEN_STORE_DIR', '')
-    vi.stubEnv('MARVEEN_PG_URL', URL_A)
+    vi.stubEnv('FLEET_STORE_DIR', '')
+    vi.stubEnv('FLEET_PG_URL', URL_A)
     const { url } = await load()
     expect(() => url.assertPgOnlyCliEntry('agent-tokens')).not.toThrow()
   })
@@ -260,12 +260,12 @@ describe('refusalExitCode', () => {
 function runEntry(file: string) {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    MARVEEN_STORE_DIR: storeDir,
+    FLEET_STORE_DIR: storeDir,
     CLAUDECLAW_ENV_DIR: envDir,
     SECRET_MOUNT_DIR: secretDir,
-    MARVEEN_PG_CONFIGURED: '',
+    FLEET_PG_CONFIGURED: '',
   }
-  delete env['MARVEEN_PG_URL']
+  delete env['FLEET_PG_URL']
   return spawnSync(TSX, [file], { cwd: ROOT, encoding: 'utf-8', env, timeout: 60_000 })
 }
 
@@ -288,7 +288,7 @@ describe.each([
   it('exits 78 on a fresh machine and creates no file in the store', () => {
     const r = runEntry(file)
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(78)
-    expect(r.stderr).toContain('MARVEEN_PG_URL is not set')
+    expect(r.stderr).toContain('FLEET_PG_URL is not set')
     expect(listing()).toEqual([])
   })
 })
@@ -313,18 +313,18 @@ describe('the operator CLIs refuse before their body (and so config.ts) is impor
   })
 
   it('a real CLI run on the install\'s own store, with no URL, exits 78 with the refusal on stderr (agent-tokens list)', () => {
-    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECLAW_ENV_DIR: envDir, SECRET_MOUNT_DIR: secretDir, MARVEEN_PG_CONFIGURED: '' }
-    delete env['MARVEEN_PG_URL']
-    delete env['MARVEEN_STORE_DIR']
+    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECLAW_ENV_DIR: envDir, SECRET_MOUNT_DIR: secretDir, FLEET_PG_CONFIGURED: '' }
+    delete env['FLEET_PG_URL']
+    delete env['FLEET_STORE_DIR']
     const r = spawnSync(TSX, ['scripts/agent-tokens.ts', 'list'], { cwd: ROOT, encoding: 'utf-8', env, timeout: 60_000 })
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(78)
     expect(r.stderr).toMatch(/PostgreSQL-only|PostgreSQL install marker/)
     expect(r.stdout).toBe('')
   })
 
-  it('the same run with MARVEEN_STORE_DIR pointing at the install\'s own store is refused too (no exemption by naming it)', () => {
-    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECLAW_ENV_DIR: envDir, SECRET_MOUNT_DIR: secretDir, MARVEEN_PG_CONFIGURED: '', MARVEEN_STORE_DIR: join(ROOT, 'store') }
-    delete env['MARVEEN_PG_URL']
+  it('the same run with FLEET_STORE_DIR pointing at the install\'s own store is refused too (no exemption by naming it)', () => {
+    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECLAW_ENV_DIR: envDir, SECRET_MOUNT_DIR: secretDir, FLEET_PG_CONFIGURED: '', FLEET_STORE_DIR: join(ROOT, 'store') }
+    delete env['FLEET_PG_URL']
     const r = spawnSync(TSX, ['scripts/agent-tokens.ts', 'list'], { cwd: ROOT, encoding: 'utf-8', env, timeout: 60_000 })
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(78)
   })

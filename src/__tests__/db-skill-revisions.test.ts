@@ -17,11 +17,11 @@ const HUMAN = { kind: 'human', id: 'user-a' } as const
 useTestDb()
 beforeEach(() => {
   storeDir = mkdtempSync(join(tmpdir(), 'db-skill-revisions-test-'))
-  process.env['MARVEEN_STORE_DIR'] = storeDir
+  process.env['FLEET_STORE_DIR'] = storeDir
 })
 
 afterEach(() => {
-  delete process.env['MARVEEN_STORE_DIR']
+  delete process.env['FLEET_STORE_DIR']
   rmSync(storeDir, { recursive: true, force: true })
 })
 

@@ -84,7 +84,7 @@ function runUpdate(env: ReturnType<typeof setup>, extra: NodeJS.ProcessEnv = {})
     ...process.env,
     PATH: `${bin}:${process.env['PATH']}`,
     HOME: join(tmp, 'home'),
-    MARVEEN_LANG: 'en',
+    FLEET_LANG: 'en',
     SECRET_MOUNT_DIR: join(tmp, 'no-secrets'),
     NPM_LOG: log,
     NEW_SHA: newSha,
@@ -93,7 +93,7 @@ function runUpdate(env: ReturnType<typeof setup>, extra: NodeJS.ProcessEnv = {})
     FAIL_OLD_BUILD: '',
     ...extra,
   }
-  delete childEnv['MARVEEN_STORE_DIR']
+  delete childEnv['FLEET_STORE_DIR']
   const r = spawnSync('bash', [join(install, 'update.sh')], { cwd: install, encoding: 'utf-8', timeout: 120_000, env: childEnv })
   const calls = readFileSync(log, 'utf-8').trim().split('\n').map((line) => {
     const [sha, ...cmd] = line.split(' ')

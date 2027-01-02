@@ -6,7 +6,7 @@
 //   node tools/qa/await-mutants.mjs --base <sha> --workers 4 > mutants.json
 //
 // Runs from COPIES of the committed HEAD (git archive), one per worker, so the working directory stays free and
-// only the commit is tested. Every mutant gets its own MARVEEN_STORE_DIR and HOME. The report is JSON on stdout.
+// only the commit is tested. Every mutant gets its own FLEET_STORE_DIR and HOME. The report is JSON on stdout.
 //
 // Options: --root <repo> (default cwd)   --workers <n> (default 4)   --work-dir <dir> (default a temp dir)
 //          --only <text> (files whose path contains it)   --timeout-sec <n> per mutant (default 900)
@@ -87,7 +87,7 @@ function runRelated(dir, m, runDir, baseline = null) {
   return new Promise((resolve) => {
     const child = spawn(bin, ['related', m.file, '--run', ...bail, '--reporter=json', `--outputFile=${outFile}`], {
       cwd: dir,
-      env: { ...process.env, MARVEEN_STORE_DIR: path.join(runDir, 'store'), HOME: path.join(runDir, 'home'), CI: '1' },
+      env: { ...process.env, FLEET_STORE_DIR: path.join(runDir, 'store'), HOME: path.join(runDir, 'home'), CI: '1' },
       stdio: ['ignore', 'ignore', 'ignore'],
     })
     let timedOut = false

@@ -2,7 +2,6 @@ import { DISTRIBUTION_DEFAULT_AGENT_MODEL } from './config-registry.js'
 import { CronExpressionParser } from 'cron-parser'
 import { hostname } from 'node:os'
 import { readEnvFile } from './env.js'
-import { resolveFleetEnv } from './fleet-env.js'
 import { PROJECT_ROOT, STORE_DIR } from './paths.js'
 import { getProviderType, getChannelToken, getChannelChatId, type ChannelProviderType } from './channel-provider.js'
 import { validateEnvConfig } from './config-schema.js'
@@ -15,14 +14,14 @@ import { getConfigSnapshot, ConfigSnapshotMissingError } from './config-snapshot
 export { PROJECT_ROOT, STORE_DIR }
 // When vitest runs from a git worktree under /tmp, PROJECT_ROOT resolves to
 // /tmp/wt-*/ which isUnsafeHookCommand() (agent-scaffold-hooks.ts) blocks as a
-// volatile tmpfs path. FLEET_SCRIPTS_DIR (or the legacy MARVEEN_SCRIPTS_DIR) lets the test environment point
+// volatile tmpfs path. FLEET_SCRIPTS_DIR lets the test environment point
 // hook-script lookups at the real repo root without moving PROJECT_ROOT
 // (which is also the agents/ and templates/ base).
-export const SCRIPTS_DIR = resolveFleetEnv('SCRIPTS_DIR') ?? PROJECT_ROOT
-// Isolated mode: MARVEEN_STORE_DIR is set to a non-default path.
+export const SCRIPTS_DIR = process.env['FLEET_SCRIPTS_DIR'] ?? PROJECT_ROOT
+// Isolated mode: FLEET_STORE_DIR is set to a non-default path.
 // In this mode the instance skips takeover/reaper/reconciliation so it
 // can run alongside the production dashboard without interfering.
-export const IS_ISOLATED_MODE = Boolean(process.env['MARVEEN_STORE_DIR'])
+export const IS_ISOLATED_MODE = Boolean(process.env['FLEET_STORE_DIR'])
 export const DB_FILENAME = 'claudeclaw.db'
 export const PID_FILENAME = 'claudeclaw.pid'
 
@@ -259,7 +258,7 @@ export function resolveServiceId(brandSlug: string, mainAgentId: string): string
 // ASCII slug used for agent/service ids, mirroring the install scripts'
 // Python NFKD rule: NFKD-normalize, drop non-ASCII, collapse runs of non-
 // alphanumerics to a single dash, trim dashes, lowercase, and fall back to
-// 'marveen' when the result is empty. Exported so the launchd/systemd label
+// 'fleetward' when the result is empty. Exported so the launchd/systemd label
 // derivation is provable for any brand string in one place.
 export function brandSlug(raw: string): string {
   const ascii = (raw ?? '')
@@ -268,14 +267,15 @@ export function brandSlug(raw: string): string {
     .replace(/[̀-ͯ]/g, '')
     .replace(/[^\x00-\x7f]/g, '')
   const slug = ascii.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase()
-  return slug || 'marveen'
+  return slug || 'fleetward'
 }
 
 // Canonical identifier for the main agent in the DB, tmux sessions, plist
 // labels, API routing, etc. The installer derives this from BOT_NAME
 // (NFKD + ASCII + lowercase dashes). Older installs without this env var
-// fall back to "marveen" so nothing breaks when upgrading in place.
-export const MAIN_AGENT_ID = env['MAIN_AGENT_ID'] ?? 'marveen'
+// fall back to "fleetward" (the stock main agent id). An install whose main agent is "marveen" and whose .env
+// has no MAIN_AGENT_ID must set it, or its DB rows, sessions and labels move to the new id.
+export const MAIN_AGENT_ID = env['MAIN_AGENT_ID'] ?? 'fleetward'
 
 // Identifier the OS service manager uses for the main agent's units (launchd
 // label com.<id>.channels / com.<id>.dashboard, systemd <id>-channels, etc.).

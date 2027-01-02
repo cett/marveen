@@ -114,8 +114,8 @@ export async function pgRolePreflight(q: PgPreflightQueryable): Promise<void> {
 
 /**
  * Checks, in this order: the server encoding is UTF8 (the text functions assume it); the unaccent extension is installed
- * (the search configuration needs it, and the migration creates it); the vector extension is installed (the embedding
- * tables of migration 0007 need it, and the migration creates it). Locale C or POSIX is a warning, not a refusal: the
+ * (the search configuration needs it, and provisioning creates it; the migrations do not); the vector extension is
+ * installed (the embedding tables of the baseline need it, and provisioning creates it). Locale C or POSIX is a warning, not a refusal: the
  * normalizer's character class is then ASCII-only, which the search tests pin as a known difference.
  */
 export async function pgPreflight(q: PgPreflightQueryable): Promise<PgPreflightReport> {

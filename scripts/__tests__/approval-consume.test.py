@@ -75,8 +75,8 @@ class CliTest(unittest.TestCase):
     def run_cli(self, *args, token_file=None, base=None):
         env = dict(os.environ)
         env["DASHBOARD_BASE_URL"] = base or "http://127.0.0.1:%d" % self.server.server_address[1]
-        env["MARVEEN_AGENT_TOKEN_FILE"] = token_file or self.token_file
-        env["MARVEEN_AGENT_ID"] = "main-agent"
+        env["FLEET_AGENT_TOKEN_FILE"] = token_file or self.token_file
+        env["FLEET_AGENT_ID"] = "main-agent"
         return subprocess.run([sys.executable, SCRIPT] + list(args), env=env, capture_output=True,
                               text=True, timeout=30)
 

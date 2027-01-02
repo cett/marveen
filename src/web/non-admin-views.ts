@@ -5,7 +5,7 @@
 // the full response.
 
 /** GET /api/main-agent fields a non-admin sees: identity for the chrome and the kanban display config. */
-export const NON_ADMIN_MARVEEN_FIELDS = [
+export const NON_ADMIN_FLEET_FIELDS = [
   'name', 'brandName', 'agentId', 'role', 'channelProvider',
   'kanbanAging', 'kanbanWip', 'kanbanSwimlanes', 'kanbanLabels',
 ] as const

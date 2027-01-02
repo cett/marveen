@@ -398,7 +398,7 @@ describe('shouldDeferForRecentRespawn', () => {
     expect(shouldDeferForRecentRespawn(now - 10 * 60_000, now)).toBe(false)
   })
 
-  it('default grace matches the shared MARVEEN_POST_RESPAWN_GRACE_MS (360s)', () => {
+  it('default grace matches the shared FLEET_POST_RESPAWN_GRACE_MS (360s)', () => {
     // 359s defers, 361s does not, with the default arg.
     expect(shouldDeferForRecentRespawn(now - 359_000, now)).toBe(true)
     expect(shouldDeferForRecentRespawn(now - 361_000, now)).toBe(false)

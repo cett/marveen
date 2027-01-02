@@ -87,9 +87,9 @@ def closed_port_url():
 
 
 TOKEN = "test-token-agent-a"
-ENV_KEYS = ("MARVEEN_PG_CONFIGURED", "MARVEEN_PG_URL", "SECRET_MOUNT_DIR", "CLAUDECLAW_ENV_DIR", "DASHBOARD_BASE_URL",
-            "LEDGER_DB_PATH", "CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "MARVEEN_AGENT_TOKEN_FILE", "MARVEEN_AGENT_ID",
-            "WEB_PORT", "MARVEEN_STORE_DIR", "MAIN_AGENT_ID")
+ENV_KEYS = ("FLEET_PG_CONFIGURED", "FLEET_PG_URL", "SECRET_MOUNT_DIR", "CLAUDECLAW_ENV_DIR", "DASHBOARD_BASE_URL",
+            "LEDGER_DB_PATH", "CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "FLEET_AGENT_TOKEN_FILE", "FLEET_AGENT_ID",
+            "WEB_PORT", "FLEET_STORE_DIR", "MAIN_AGENT_ID")
 
 
 def agent_a_config(install):
@@ -112,12 +112,12 @@ class PgEnv(unittest.TestCase):
         with open(token, "w") as fh:
             fh.write(TOKEN)
         os.environ.update({
-            "MARVEEN_PG_CONFIGURED": "1",                       # pg_mode(): the marker (no .env in the test root, no secret mount)
+            "FLEET_PG_CONFIGURED": "1",                       # pg_mode(): the marker (no .env in the test root, no secret mount)
             "SECRET_MOUNT_DIR": os.path.join(self.tmp, "no-secrets"),
             "CLAUDECLAW_ENV_DIR": self.tmp,                      # an empty directory: no .env
             "LEDGER_DB_PATH": os.path.join(self.tmp, "store", "claudeclaw.db"),  # locates the store directory (the spool lives there)
             "CLAUDE_CONFIG_DIR": agent_a_config(isolated_install_root()),
-            "MARVEEN_AGENT_TOKEN_FILE": token,
+            "FLEET_AGENT_TOKEN_FILE": token,
         })
         self.dash = None
         self.spool_dir = os.path.join(self.tmp, "store", ".gate-audit-spool")

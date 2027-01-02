@@ -15,6 +15,7 @@ import {
   FLEET_OAUTH_TOKEN_PATH,
 } from './agent-process.js'
 import { withSessionSendLock } from './session-send-lock.js'
+import { workerHomeFor } from './worker-home.js'
 import { applyWorkerGateHooks } from './worker-hooks.js'
 import { AGENT_SESSION_ENV } from '../agent-session-guard.js'
 import { readClaudeCodeOauthJson } from './claude-credentials.js'
@@ -48,11 +49,11 @@ import { notifyChannel } from '../notify.js'
 
 const TMUX = resolveFromPath('tmux')
 
-// MARVEEN_WORKER_MODEL stays a process-level escape hatch (systemd
+// FLEET_WORKER_MODEL stays a process-level escape hatch (systemd
 // `Environment=`), but the .env-backed DEFAULT_AGENT_MODEL is what an operator
 // can actually set: readEnvFile() returns a plain object and never populates
-// process.env, so a MARVEEN_WORKER_MODEL line in .env was silently ignored.
-const WORKER_MODEL = process.env.MARVEEN_WORKER_MODEL || DEFAULT_AGENT_MODEL
+// process.env, so a FLEET_WORKER_MODEL line in .env was silently ignored.
+const WORKER_MODEL = process.env.FLEET_WORKER_MODEL || DEFAULT_AGENT_MODEL
 
 // How long to wait for a freshly launched worker to reach an idle prompt.
 const WORKER_BOOT_TIMEOUT_MS = 90_000
@@ -82,20 +83,8 @@ export interface WorkerCtx {
   lastStuckAlert: number
 }
 
-/**
- * Default worker home for an agent id. Derived from MAIN_AGENT_ID exactly like
- * the session name (WORKERHOME1): a sandbox or renamed install booted with its
- * own MAIN_AGENT_ID must never resolve to -- and write into -- the default
- * install's live worker config dir (the 2026-07-28 same-host sandbox boot
- * seeded credentials into the live ~/.marveen-worker/.claude-config this way).
- * The default id 'marveen' keeps the historical .marveen-worker path, so
- * existing installs see no migration and their Keychain path-hash
- * (configDirKeychainService) is unchanged; any other id derives its own dir,
- * which hashes to its own Keychain service automatically.
- */
-export function workerHomeFor(agentId: string, variant: 'slow' | 'fast'): string {
-  return join(homedir(), `.${agentId}-worker${variant === 'fast' ? '-fast' : ''}`)
-}
+// workerHomeFor lives in worker-home.ts (shared with agent-process-config.ts); re-exported for the existing callers.
+export { workerHomeFor } from './worker-home.js'
 
 /**
  * WEB_ONLY=true marks a staging/preview instance that must not touch the live
@@ -124,17 +113,17 @@ export function makeWorkerCtx(session: string, homeDir: string): WorkerCtx {
 // worker -- all existing callers default to this. Session name AND worker home
 // key off MAIN_AGENT_ID (per #611 + WORKERHOME1) so notify.sh's
 // "${MAIN_AGENT_ID}-worker" branch matches on renamed installs and a non-default
-// id gets its own isolated home; default installs stay "marveen-worker" /
+// id gets its own isolated home; with MAIN_AGENT_ID=marveen the old home stays
 // ~/.marveen-worker (byte-identical to the historical fixed path).
 const ctxSlow = makeWorkerCtx(
-  process.env.MARVEEN_WORKER_SESSION || `${MAIN_AGENT_ID}-worker`,
-  process.env.MARVEEN_WORKER_DIR || workerHomeFor(MAIN_AGENT_ID, 'slow'),
+  process.env.FLEET_WORKER_SESSION || `${MAIN_AGENT_ID}-worker`,
+  process.env.FLEET_WORKER_DIR || workerHomeFor(MAIN_AGENT_ID, 'slow'),
 )
 // Fast session: short, conversational tasks (< 300 chars, no analysis keywords).
 // Separate home + config dir eliminates any shared state with the slow session.
 const ctxFast = makeWorkerCtx(
-  process.env.MARVEEN_WORKER_SESSION_FAST || `${MAIN_AGENT_ID}-worker-fast`,
-  process.env.MARVEEN_WORKER_DIR_FAST || workerHomeFor(MAIN_AGENT_ID, 'fast'),
+  process.env.FLEET_WORKER_SESSION_FAST || `${MAIN_AGENT_ID}-worker-fast`,
+  process.env.FLEET_WORKER_DIR_FAST || workerHomeFor(MAIN_AGENT_ID, 'fast'),
 )
 
 // --- Message priority routing -------------------------------------------------
@@ -472,7 +461,7 @@ function sleepMs(ms: number): Promise<void> {
 }
 
 /**
- * The agent id a worker session is launched with (MARVEEN_AGENT_ID): the id its own home or session name is derived from
+ * The agent id a worker session is launched with (FLEET_AGENT_ID): the id its own home or session name is derived from
  * (workerHomeFor: <home>/.<id>-worker[-fast], session <id>-worker[-fast]), so the slow and the fast worker of the main agent
  * carry the main agent's id and a worker of another instance carries that instance's id. Derived, never typed by hand: the
  * home name first, then the session name, else MAIN_AGENT_ID. A value that is not a plain id (a slash, a leading dot, an
@@ -502,7 +491,7 @@ export function buildWorkerLaunchCommand(ctx: WorkerCtx, providerKeyFile: string
     `export CLAUDE_CONFIG_DIR=${shArg(ctx.configDir)}; ` +
     // The identity of the session for the hook tooling: the working directory of a worker names nobody, so
     // agent_token.agent_id_from_env reads this when a call is resolved by cwd alone.
-    `export MARVEEN_AGENT_ID=${shArg(workerAgentIdFor(ctx))}; ` +
+    `export FLEET_AGENT_ID=${shArg(workerAgentIdFor(ctx))}; ` +
     // X2/B e2 marker: the break-glass CLIs (src/agent-session-guard.ts) refuse a process that carries it. A worker session is
     // already caught by its `*-worker` tmux name (the ancestry signal); the marker is the second, independent signal, the same
     // one the other agent sessions get from agent-process-spawn.ts. The value is the session name, as there.

@@ -746,7 +746,7 @@ class FailClosed(GateCase):
         self.assertIn('BLOCKED', err)
 
     def test_no_environment_variable_relaxes_it(self):
-        for name in ['SECRET_READ_GATE_OFF', 'SECRET_READ_GATE_SHADOW', 'SECRET_READ_GATE_DISABLE', 'GATE_DISABLE', 'DISABLE_HOOKS', 'CLAUDE_SECRET_GATE', 'SHADOW_MODE', 'MARVEEN_STORE_DIR']:
+        for name in ['SECRET_READ_GATE_OFF', 'SECRET_READ_GATE_SHADOW', 'SECRET_READ_GATE_DISABLE', 'GATE_DISABLE', 'DISABLE_HOOKS', 'CLAUDE_SECRET_GATE', 'SHADOW_MODE', 'FLEET_STORE_DIR']:
             with self.subTest(name=name):
                 self.assert_denied(self.run_gate('Bash', {'command': 'cat store/' + NAME}, extra_env={name: '1'}), name)
                 self.assert_denied(self.run_gate('Read', {'file_path': self.root + '/store/' + NAME}, extra_env={name: '/tmp'}), name)

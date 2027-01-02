@@ -1,5 +1,5 @@
 /**
- * The opt-in tmux call-site counter (MARVEEN_TMUX_CALLSITE_STATS=1): per (tmux subcommand, first stack frame
+ * The opt-in tmux call-site counter (FLEET_TMUX_CALLSITE_STATS=1): per (tmux subcommand, first stack frame
  * outside agent-process-session.ts) count, one `tmux call sites` log line per 60 s with the top entries, then reset.
  * Unset: no collector, no timer, no stack capture (a boolean test on the hot path).
  *
@@ -14,7 +14,7 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...actual, execFileSync: mockExecFileSync }
 })
 
-const ENV = 'MARVEEN_TMUX_CALLSITE_STATS'
+const ENV = 'FLEET_TMUX_CALLSITE_STATS'
 const saved = process.env[ENV]
 
 beforeEach(() => {

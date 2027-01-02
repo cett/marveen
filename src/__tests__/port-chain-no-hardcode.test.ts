@@ -145,7 +145,7 @@ describe('PORTCHAIN1: the port chain follows WEB_PORT on a NON-default port', ()
       ['src/config.ts', /WEB_PORT = parseInt\((?:process\.env\['WEB_PORT'\] \?\? )?env\['WEB_PORT'\] \?\? '3420', 10\)/],
       ['src/web.ts', /startWebServer\(port = 3420\)/],
       ['src/remote-enroll-core.ts', /REMOTE_PORT = 3420/],
-      ['scripts/fleet-safe-start.sh', /MARVEEN_DASHBOARD_URL:-http:\/\/localhost:3420/],
+      ['scripts/fleet-safe-start.sh', /FLEET_DASHBOARD_URL:-http:\/\/localhost:3420/],
     ]
     for (const [f, re] of stays) {
       expect(readFileSync(join(ROOT, f), 'utf-8'), `${f} must keep its fallback`).toMatch(re)

@@ -513,7 +513,7 @@ async function main(): Promise<void> {
     logger.error({ err: reason }, 'unhandledRejection')
   })
 
-  // Full-boot sandbox (opt-in, MARVEEN_SANDBOX_FULL_BOOT=true): refuse before any side effect unless the instance
+  // Full-boot sandbox (opt-in, FLEET_SANDBOX_FULL_BOOT=true): refuse before any side effect unless the instance
   // is isolated, off the live port, and running from a transient checkout. Never on in production.
   const fullBootSandbox = fullBootSandboxRequested()
   if (fullBootSandbox) {
@@ -531,15 +531,15 @@ async function main(): Promise<void> {
     }
   }
 
-  // In isolated mode (MARVEEN_STORE_DIR override) skip takeover/reaper/reconciliation
+  // In isolated mode (FLEET_STORE_DIR override) skip takeover/reaper/reconciliation
   // so this instance cannot SIGTERM the production dashboard running on the default port.
   if (!IS_ISOLATED_MODE) {
     await acquireLock()
   } else {
-    logger.info('Isolated mode (MARVEEN_STORE_DIR): skipping port takeover and lock acquisition')
+    logger.info('Isolated mode (FLEET_STORE_DIR): skipping port takeover and lock acquisition')
   }
 
-  // Database (PostgreSQL, from MARVEEN_PG_URL), tenant resolver, RBAC mode and file retirements: bootProcessDatabase
+  // Database (PostgreSQL, from FLEET_PG_URL), tenant resolver, RBAC mode and file retirements: bootProcessDatabase
   // (src/process-db-boot.ts). A failing PostgreSQL step throws here and main().catch ends the process.
   await bootProcessDatabase()
   startRbacModeRefresh()

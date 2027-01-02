@@ -1,4 +1,4 @@
-// The switch of the app-role module run (helpers/pg-app-role.ts, testPgRole): a typo in MARVEEN_TEST_PG_ROLE must not
+// The switch of the app-role module run (helpers/pg-app-role.ts, testPgRole): a typo in FLEET_TEST_PG_ROLE must not
 // run the module suite quietly as the superuser, which would turn the app-role CI step green without testing anything.
 import { describe, expect, it } from 'vitest'
 import { TEST_PG_ROLE_ENV, testPgRole } from './helpers/pg-app-role.js'

@@ -7,7 +7,7 @@
 //   npm run agent-tokens -- list
 //   npm run agent-tokens -- revoke <agent>
 //
-// It talks to the database of this install directly (PostgreSQL, through MARVEEN_PG_URL), so it works with
+// It talks to the database of this install directly (PostgreSQL, through FLEET_PG_URL), so it works with
 // the dashboard stopped. The token files are written 0600 next to each agent's files; this command prints the agent, what
 // happened and the FILE, never a token (not on stdout, not on stderr, not in the log line, not in an error).
 //
@@ -243,7 +243,7 @@ export async function runAgentTokensCli(
       if (resolvePgUrl() !== undefined) await bootPgBackend({ migrateUrl: '' })
       else {
         assertPgOnlyCliEntry('agent-tokens')
-        throw new Error('agent-tokens: no PostgreSQL database is configured (MARVEEN_PG_URL)')
+        throw new Error('agent-tokens: no PostgreSQL database is configured (FLEET_PG_URL)')
       }
       await systemJob('agent-tokens-cli', () => command(parsed, io, refusal))()
       return 0

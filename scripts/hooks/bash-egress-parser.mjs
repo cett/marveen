@@ -77,7 +77,7 @@
 // and heredoc bodies, length-preserving), so a `curl` or `;` inside a quoted argument or a heredoc
 // is not a command; the URL from the ORIGINAL text of the same span.
 //
-// WHAT THIS DOES NOT CLOSE -- said here so nobody reads "merged" as "closed" (owner/Marveen 29047):
+// WHAT THIS DOES NOT CLOSE -- said here so nobody reads "merged" as "closed" (owner/Fleetward 29047):
 // the name-and-shape list will never be complete. Still OPEN: network calls INSIDE a script file
 // (`bash x.sh`, `python3 x.py` -- the hook sees only the outer command); a program that reaches an
 // interpreter through a PIPE or a file rather than a heredoc / here-string attached to the interpreter
@@ -104,8 +104,8 @@ import { dirname, join } from 'node:path'
 import { maskInertLiterals } from '../self-pace-gate.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-// FORK: an isolated instance keeps its state under MARVEEN_STORE_DIR (src/config.ts STORE_DIR).
-const STORE = process.env.MARVEEN_STORE_DIR || join(ROOT, 'store')
+// FORK: an isolated instance keeps its state under FLEET_STORE_DIR (src/config.ts STORE_DIR).
+const STORE = process.env.FLEET_STORE_DIR || join(ROOT, 'store')
 export const BLOCK_LOG = process.env.BASH_EGRESS_BLOCK_LOG || join(STORE, 'bash-egress-blocks.jsonl')
 // EGRESSVENDOR925: vendor-API hosts a Bash call may reach (owner decision, per install).
 // store/egress-vendor-hosts.json = { "hosts": ["api.elevenlabs.io"] }. EXACT host match only:

@@ -77,7 +77,7 @@ GMAIL_CRED_DIR = os.path.expanduser("~/.gmail-mcp")
 TOKEN_FILE = os.path.join(GMAIL_CRED_DIR, "token.json")
 CREDENTIALS_FILE = os.path.join(GMAIL_CRED_DIR, "credentials.json")
 
-DASHBOARD_BASE = os.environ.get("MARVEEN_DASHBOARD_BASE", "http://localhost:3420")
+DASHBOARD_BASE = os.environ.get("FLEET_DASHBOARD_BASE", "http://localhost:3420")
 
 
 def _load_dotenv():

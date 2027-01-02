@@ -21,7 +21,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 function bash(script: string) {
   const prelude = `set -e\nsource "${LANG}"\nINSTALL_DIR="${dir}"\nGREEN= ORANGE= NC=\nok() { echo "$*"; }\nwarn() { echo "$*"; }\n`
-  const r = spawnSync('bash', ['-c', prelude + script], { encoding: 'utf-8', env: { PATH: '/usr/bin:/bin', HOME: dir, MARVEEN_LANG: 'en' } })
+  const r = spawnSync('bash', ['-c', prelude + script], { encoding: 'utf-8', env: { PATH: '/usr/bin:/bin', HOME: dir, FLEET_LANG: 'en' } })
   expect(r.status, r.stderr).toBe(0)
   return r.stdout
 }

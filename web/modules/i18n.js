@@ -102,7 +102,7 @@ function _fire() {
 // initSidebarBrand() fills in the real values from /api/v1/main-agent. Until then the
 // name is the one the server baked into the page's iOS title meta.
 const bakedBrand = globalThis.document?.querySelector?.('meta[name="apple-mobile-web-app-title"]')?.getAttribute?.('content') || 'Dashboard'
-window._brandTokens = window._brandTokens || { brand: bakedBrand, bot: bakedBrand, agentId: 'marveen' }
+window._brandTokens = window._brandTokens || { brand: bakedBrand, bot: bakedBrand, agentId: 'fleetward' }
 
 // Seed language from localStorage immediately (synchronous).
 _applyLang(storageGet(LS_KEY) || 'hu')

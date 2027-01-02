@@ -37,7 +37,7 @@ let db: PgTestDb
 
 beforeAll(async () => {
   db = await createPgTestDb()
-  process.env.MARVEEN_PG_URL = db.appUrl
+  process.env.FLEET_PG_URL = db.appUrl
   // NO context around the boot call, as in src/main.ts (see boot-importers.pg.test.ts)
   expect(await initDatabaseAsync()).toBe('pg')
   // seed one row through the real writer, inside the system context the writer's RLS check expects
@@ -48,7 +48,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await closePgBackend()
-  delete process.env.MARVEEN_PG_URL
+  delete process.env.FLEET_PG_URL
   await db?.close()
   rmSync(STORE, { recursive: true, force: true })
 })

@@ -278,7 +278,7 @@ describe('the command, as a child process (the real runner, script and shell wra
     return new Promise((resolve) => {
       const env: NodeJS.ProcessEnv = {
         PATH: process.env.PATH ?? '', HOME: storeDir, CLAUDECLAW_ENV_DIR: storeDir, SECRET_MOUNT_DIR: storeDir,
-        MARVEEN_STORE_DIR: storeDir, MARVEEN_PG_URL: pgUrl, OLLAMA_URL: 'http://127.0.0.1:9',
+        FLEET_STORE_DIR: storeDir, FLEET_PG_URL: pgUrl, OLLAMA_URL: 'http://127.0.0.1:9',
         // a debug level in the environment must not bring log lines (and with them error objects) back
         LOG_LEVEL: 'debug',
       }
@@ -338,7 +338,7 @@ describe('the command, as a child process (the real runner, script and shell wra
   // A server nothing listens on: a command line that is refused must say so without trying to connect. The accepted one is the
   // control that this URL does fail as soon as the database is opened.
   it('a refused command line does not open the database', async () => {
-    const nowhere = 'postgres://marveen_app:x@127.0.0.1:9/none'
+    const nowhere = 'postgres://fleet_app:x@127.0.0.1:9/none'
     const args = ['scripts/with-config.ts', 'memory-maintenance']
 
     const refused = await run(TSX, args, nowhere)

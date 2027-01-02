@@ -79,7 +79,7 @@ afterEach(async () => {
 async function freshDb(): Promise<PgTestDb> {
   const db = await createPgTestDb()
   made.push(db)
-  vi.stubEnv('MARVEEN_PG_URL', db.appUrl)
+  vi.stubEnv('FLEET_PG_URL', db.appUrl)
   await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('tenant-a', 'Tenant A', 1), ('tenant-b', 'Tenant B', 1) ON CONFLICT DO NOTHING")
   await db.pool.query(
     `INSERT INTO skills (id, name, content, tenant_id, is_global) VALUES
@@ -259,9 +259,9 @@ describe('regen-skills on PostgreSQL with the application role', () => {
     expect(vi.mocked(applyPgMigrations)).not.toHaveBeenCalled()
   }, 120_000)
 
-  it('even with MARVEEN_PG_MIGRATE_URL set (the owner URL), the run neither migrates nor reads the owner credential, and passes on the application role', async () => {
+  it('even with FLEET_PG_MIGRATE_URL set (the owner URL), the run neither migrates nor reads the owner credential, and passes on the application role', async () => {
     const db = await freshDb()
-    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', db.ownerUrl)
+    vi.stubEnv('FLEET_PG_MIGRATE_URL', db.ownerUrl)
     // the red side: a boot that does NOT say `migrateUrl: ''` reads the variable and runs the schema step
     await bootPgBackend({})
     expect(vi.mocked(applyPgMigrations)).toHaveBeenCalledTimes(1)
@@ -285,10 +285,10 @@ describe('regen-skills on PostgreSQL with the application role', () => {
     }
   }, 120_000)
 
-  it('a MARVEEN_PG_MIGRATE_URL that cannot be reached is never used: --dry-run exits 0, no migration, no connection to it', async () => {
+  it('a FLEET_PG_MIGRATE_URL that cannot be reached is never used: --dry-run exits 0, no migration, no connection to it', async () => {
     await freshDb()
     // a host that never resolves (the .invalid TLD is reserved): any attempt to connect with it would fail the boot
-    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', 'postgres://owner-role@db.invalid:5432/marveen')
+    vi.stubEnv('FLEET_PG_MIGRATE_URL', 'postgres://owner-role@db.invalid:5432/marveen')
     state.killSwitch = false
     const r = await run('--dry-run')
     expect(r.code, r.stderr).toBe(0)
@@ -297,7 +297,7 @@ describe('regen-skills on PostgreSQL with the application role', () => {
   }, 120_000)
 
   it('a database that cannot be reached is exit 1 with one Error line, never a throw', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', 'postgres://marveen_app@127.0.0.1:1/marveen') // nothing listens on port 1
+    vi.stubEnv('FLEET_PG_URL', 'postgres://fleet_app@127.0.0.1:1/marveen') // nothing listens on port 1
     const r = await run('--check')
     expect(r.code).toBe(1)
     expect(r.stderr).toMatch(/^Error: /)

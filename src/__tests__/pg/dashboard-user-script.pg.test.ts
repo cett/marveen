@@ -33,8 +33,8 @@ afterAll(async () => {
 /** One run of the real script; the environment carries the application URL, never the owner URL. */
 function cli(args: string[], stdin = '', pgUrl: string = db.appUrl) {
   return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
-    const env: NodeJS.ProcessEnv = { ...process.env, MARVEEN_STORE_DIR: storeDir, MARVEEN_PG_URL: pgUrl }
-    delete env['MARVEEN_PG_MIGRATE_URL']
+    const env: NodeJS.ProcessEnv = { ...process.env, FLEET_STORE_DIR: storeDir, FLEET_PG_URL: pgUrl }
+    delete env['FLEET_PG_MIGRATE_URL']
     const p = spawn(TSX, ['scripts/dashboard-user.ts', ...args], { cwd: ROOT, env })
     let stdout = ''
     let stderr = ''
@@ -76,7 +76,7 @@ describe('npm run dashboard-user on PostgreSQL (the real script, a child process
 
   it('a failed config snapshot load is one Error line on stderr and exit 1, with no stack trace', async () => {
     // nothing listens on port 1: the snapshot load fails before the body is imported
-    const out = await cli(['list'], '', 'postgres://marveen_app@127.0.0.1:1/marveen')
+    const out = await cli(['list'], '', 'postgres://fleet_app@127.0.0.1:1/marveen')
     expect(out.status).toBe(1)
     expect(out.stderr).toMatch(/^Error: /m)
     expect(out.stderr).not.toMatch(/^\s+at /m)

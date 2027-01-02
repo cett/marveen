@@ -141,13 +141,13 @@ let emptyDir = ''
 function hookEnv(extra: Record<string, string>): Record<string, string> {
   return {
     PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', SECRET_MOUNT_DIR: emptyDir, CLAUDECLAW_ENV_DIR: emptyDir,
-    MARVEEN_AGENT_TOKEN_FILE: tokenFile, ...extra,
+    FLEET_AGENT_TOKEN_FILE: tokenFile, ...extra,
   }
 }
 // PostgreSQL mode (a placeholder URL: the hooks have no driver, they only look at it), the dashboard is this process's server, and
 // the legacy file path names a directory that does not exist: a hook that still opened a SQLite file would fail or create it.
 const NO_SQLITE = (): string => join(WORK, 'no-such-dir', 'x.db')
-const pgEnv = (): Record<string, string> => hookEnv({ LEDGER_DB_PATH: NO_SQLITE(), MARVEEN_PG_URL: 'postgres://placeholder.invalid/db', DASHBOARD_BASE_URL: baseUrl })
+const pgEnv = (): Record<string, string> => hookEnv({ LEDGER_DB_PATH: NO_SQLITE(), FLEET_PG_URL: 'postgres://placeholder.invalid/db', DASHBOARD_BASE_URL: baseUrl })
 
 function runPy(script: string, payload: unknown, env: Record<string, string>): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((done) => {
@@ -406,7 +406,7 @@ describe('the Python hooks against the real routes (PostgreSQL mode, the only da
     it(`context-watchdog.py injects the pinned HANDOFF: ${fx.name}`, async () => {
       wdSeq = 0
       await fx.seed()
-      const run = await runWatchdog(hookEnv({ LEDGER_DB_PATH: NO_SQLITE(), MARVEEN_PG_URL: 'postgres://placeholder.invalid/db', DASHBOARD_BASE_URL: baseUrl }), writeTranscript(fx.tokens))
+      const run = await runWatchdog(hookEnv({ LEDGER_DB_PATH: NO_SQLITE(), FLEET_PG_URL: 'postgres://placeholder.invalid/db', DASHBOARD_BASE_URL: baseUrl }), writeTranscript(fx.tokens))
       expect(run.code, run.stderr).toBe(0)
       const got = injectedText(run.stdout)
       expect(got, `a HANDOFF was injected (not vacuous) (fixture ${i})`).not.toBeNull()
@@ -420,7 +420,7 @@ describe('the Python hooks against the real routes (PostgreSQL mode, the only da
   it('the writes: one transcript through hook + routes gives the pinned token_usage row, spans and audit row', async () => {
     wdSeq = 0
     await wdBoard('agent-a', 'active', 'writing the rows', 1)
-    const run = await runWatchdog(hookEnv({ LEDGER_DB_PATH: NO_SQLITE(), MARVEEN_PG_URL: 'postgres://placeholder.invalid/db', DASHBOARD_BASE_URL: baseUrl }), writeTranscript(250000))
+    const run = await runWatchdog(hookEnv({ LEDGER_DB_PATH: NO_SQLITE(), FLEET_PG_URL: 'postgres://placeholder.invalid/db', DASHBOARD_BASE_URL: baseUrl }), writeTranscript(250000))
     expect(run.code, run.stderr).toBe(0)
     const usageSec = Math.floor(Date.parse(TRANSCRIPT_USAGE_AT) / 1000)
     const usage = await dbx.all('SELECT agent, session_id, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, thinking_tokens, model, content_preview, tool_name, tenant_id FROM token_usage ORDER BY id')
@@ -450,7 +450,7 @@ describe('the Python hooks against the real routes (PostgreSQL mode, the only da
   it('the route bounds a card title at 300 characters', async () => {
     wdSeq = 0
     await wdCard('z'.repeat(400), 'in_progress', 'agent-a', 1)
-    const run = await runWatchdog(hookEnv({ LEDGER_DB_PATH: NO_SQLITE(), MARVEEN_PG_URL: 'postgres://placeholder.invalid/db', DASHBOARD_BASE_URL: baseUrl }), writeTranscript(250000))
+    const run = await runWatchdog(hookEnv({ LEDGER_DB_PATH: NO_SQLITE(), FLEET_PG_URL: 'postgres://placeholder.invalid/db', DASHBOARD_BASE_URL: baseUrl }), writeTranscript(250000))
     expect(injectedText(run.stdout)).toContain('z'.repeat(300))
     expect(injectedText(run.stdout)).not.toContain('z'.repeat(301))
   }, 60000)
@@ -458,7 +458,7 @@ describe('the Python hooks against the real routes (PostgreSQL mode, the only da
   it('a caller the route does not know (no token) leaves the hook silent, with no fallback to any file', async () => {
     wdSeq = 0
     await wdBoard('agent-a', 'active', 'rows only the route could have shown', 1)
-    const run = await runWatchdog(hookEnv({ LEDGER_DB_PATH: NO_SQLITE(), MARVEEN_PG_URL: 'postgres://placeholder.invalid/db', DASHBOARD_BASE_URL: baseUrl, MARVEEN_AGENT_TOKEN_FILE: join(WORK, 'no-such-token') }), writeTranscript(250000))
+    const run = await runWatchdog(hookEnv({ LEDGER_DB_PATH: NO_SQLITE(), FLEET_PG_URL: 'postgres://placeholder.invalid/db', DASHBOARD_BASE_URL: baseUrl, FLEET_AGENT_TOKEN_FILE: join(WORK, 'no-such-token') }), writeTranscript(250000))
     expect(run.code).toBe(0)
     expect(run.stdout.trim()).toBe('')
     expect(existsSync(join(WORK, 'no-such-dir'))).toBe(false)

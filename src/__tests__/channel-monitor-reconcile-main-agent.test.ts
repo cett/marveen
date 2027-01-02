@@ -32,7 +32,7 @@ import { reconcileDesiredAgents } from '../web/channel-monitor.js'
 beforeEach(() => {
   // The start is gated by scripts/fleet-memory-gate.sh, which reads the host's free memory; its kill-switch makes the
   // test independent of the machine it runs on.
-  vi.stubEnv('MARVEEN_MEM_GATE_DISABLE', '1')
+  vi.stubEnv('FLEET_MEM_GATE_DISABLE', '1')
   vi.useFakeTimers()
   vi.clearAllMocks()
   mockIsAgentRunning.mockReturnValue(false)

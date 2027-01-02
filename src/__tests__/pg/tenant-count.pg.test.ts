@@ -25,7 +25,7 @@ beforeEach(async () => {
 async function addMemories(tenant: string, n: number): Promise<void> {
   for (let i = 0; i < n; i++) {
     await db.pool.query(
-      "INSERT INTO memories (tenant_id, chat_id, content, sector, created_at, accessed_at) VALUES ($1, 'tc-chat', $2, 'semantic', 1, 1)",
+      "INSERT INTO memories (tenant_id, chat_id, content, sector, agent_id, created_at, accessed_at) VALUES ($1, 'tc-chat', $2, 'semantic', 'agent-a', 1, 1)",
       [tenant, `tc-${tenant}-${i}`],
     )
   }
@@ -58,7 +58,7 @@ describe('npm run tenant-count on PostgreSQL (the real runner and script, a chil
     return new Promise((resolve) => {
       const env: NodeJS.ProcessEnv = {
         PATH: process.env.PATH ?? '', HOME: storeDir, CLAUDECLAW_ENV_DIR: storeDir, SECRET_MOUNT_DIR: storeDir,
-        MARVEEN_STORE_DIR: storeDir, MARVEEN_PG_URL: pgUrl,
+        FLEET_STORE_DIR: storeDir, FLEET_PG_URL: pgUrl,
       }
       const p = spawn(TSX, ['scripts/with-config.ts', 'tenant-count'], { cwd: ROOT, env })
       let stdout = ''
@@ -72,7 +72,7 @@ describe('npm run tenant-count on PostgreSQL (the real runner and script, a chil
   it('a tenant with 15000 memories, as the application role: exit 42 and the WARN line on stdout', async () => {
     await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('tc-big', 'Count Big', 1) ON CONFLICT DO NOTHING")
     await db.pool.query(
-      "INSERT INTO memories (tenant_id, chat_id, content, sector, created_at, accessed_at) SELECT 'tc-big', 'tc-chat', 'tc-big-' || g, 'semantic', 1, 1 FROM generate_series(1, 15000) AS g",
+      "INSERT INTO memories (tenant_id, chat_id, content, sector, agent_id, created_at, accessed_at) SELECT 'tc-big', 'tc-chat', 'tc-big-' || g, 'semantic', 'agent-a', 1, 1 FROM generate_series(1, 15000) AS g",
     )
     const out = await run(db.appUrl)
     expect(out.status, out.stderr).toBe(42)

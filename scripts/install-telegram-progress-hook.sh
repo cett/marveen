@@ -59,7 +59,7 @@ read_env() {
 SERVICE_ID="$(read_env SERVICE_ID)"
 MAIN_AGENT_ID_ENV="$(read_env MAIN_AGENT_ID)"
 BOT_NAME="$(read_env BOT_NAME)"
-SERVICE_ID="${SERVICE_ID:-${MAIN_AGENT_ID_ENV:-marveen}}"
+SERVICE_ID="${SERVICE_ID:-${MAIN_AGENT_ID_ENV:-fleetward}}"
 PRODUCT_NAME="$(sed -n 's/.*"displayName": *"\([^"]*\)".*/\1/p' "$INSTALL_DIR/product.json" | head -1)"
 BOT_NAME="${BOT_NAME:-$PRODUCT_NAME}"
 
@@ -121,7 +121,7 @@ if [ "$OS" = "Darwin" ]; then
         <string>$WATCHDOG</string>
     </array>
     <!-- launchd's default PATH is minimal; the watchdog shells out to tmux. -->
-    <!-- MARVEEN_ROOT: launchd passes no shell env to a job, so the watchdog
+    <!-- FLEET_ROOT: launchd passes no shell env to a job, so the watchdog
          cannot see the operator's environment. It self-locates from its own
          path when run from the repo copy (see telegram_progress_watchdog.py),
          but this makes the install root explicit as a belt (TGWDOGVAK913). -->
@@ -129,7 +129,7 @@ if [ "$OS" = "Darwin" ]; then
     <dict>
         <key>PATH</key>
         <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-        <key>MARVEEN_ROOT</key>
+        <key>FLEET_ROOT</key>
         <string>$INSTALL_DIR</string>
     </dict>
     <key>StartInterval</key>
@@ -157,10 +157,10 @@ Description=${BOT_NAME} Telegram progress-indicator watchdog (sentry)
 
 [Service]
 Type=oneshot
-# MARVEEN_ROOT belt (TGWDOGVAK913): the watchdog self-locates from its own path
+# FLEET_ROOT belt (TGWDOGVAK913): the watchdog self-locates from its own path
 # when run from the repo copy, but a systemd job gets no shell env either, so
 # make the install root explicit here too.
-Environment=MARVEEN_ROOT=$INSTALL_DIR
+Environment=FLEET_ROOT=$INSTALL_DIR
 ExecStart=$PY $WATCHDOG
 UNITEOF
   cat > "$UNIT_DIR/$SVC.timer" <<TIMEREOF

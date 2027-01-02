@@ -57,7 +57,7 @@ describe('pgRuntimeStatus after a real boot', () => {
   it('a NEWER database refuses without the override (override off)', async () => {
     const db = await baselineDb()
     await addFutureMigration(db, 9999)
-    vi.stubEnv('MARVEEN_PG_ALLOW_NEWER_DATABASE', '')
+    vi.stubEnv('FLEET_PG_ALLOW_NEWER_DATABASE', '')
     const err = await bootPgBackend({ url: db.appUrl }).then(() => null, (e: unknown) => e as PgBootError)
     expect(err).toBeInstanceOf(PgBootError)
     expect(err!.step).toBe('schema')
@@ -67,7 +67,7 @@ describe('pgRuntimeStatus after a real boot', () => {
   it('a NEWER database with the override on starts, reports both versions, and runs nothing', async () => {
     const db = await baselineDb()
     await addFutureMigration(db, 9999)
-    vi.stubEnv('MARVEEN_PG_ALLOW_NEWER_DATABASE', '1')
+    vi.stubEnv('FLEET_PG_ALLOW_NEWER_DATABASE', '1')
     const result = await bootPgBackend({ url: db.appUrl })
     expect(result.migrations.state).toBe('NEWER')
     expect(result.migrations.applied).toEqual([])

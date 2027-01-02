@@ -37,7 +37,7 @@ describe('runAgent: init-event session_id extraction', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     // Force the SDK path for every test so the query mock is exercised.
-    vi.stubEnv('MARVEEN_AGENT_BACKEND', 'sdk')
+    vi.stubEnv('FLEET_AGENT_BACKEND', 'sdk')
   })
 
   afterEach(() => {

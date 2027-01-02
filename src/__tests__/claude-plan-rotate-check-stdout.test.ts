@@ -26,7 +26,7 @@ const runner = join(repo, 'scripts', 'with-config.ts')
 describe('claude-plan-rotate-check through the runner, rotation off: a quiet run writes nothing to stdout', () => {
   it('exits 0, stdout is empty, the boot log lines are on stderr, and the collector is only the stand-in', async () => {
     const name = (await dbx.get<{ name: string }>('SELECT current_database() AS name'))!.name
-    const url = pgTestRoleUrl(process.env['MARVEEN_PG_TEST_URL']!, name, PG_TEST_APP_ROLE)
+    const url = pgTestRoleUrl(process.env['FLEET_PG_TEST_URL']!, name, PG_TEST_APP_ROLE)
 
     const work = mkdtempSync(join(tmpdir(), 'plan-rotate-check-'))
     const shimDir = join(work, 'bin')
@@ -49,9 +49,9 @@ describe('claude-plan-rotate-check through the runner, rotation off: a quiet run
       PATH: `${shimDir}:${process.env['PATH'] ?? ''}`,
       HOME: home,
       CLAUDE_CONFIG_DIR: join(home, '.claude'),
-      MARVEEN_STORE_DIR: store,
+      FLEET_STORE_DIR: store,
       CLAUDECLAW_ENV_DIR: envDir,
-      MARVEEN_PG_URL: url,
+      FLEET_PG_URL: url,
       PLAN_ROTATE_SHIM_MARKER: marker,
     }
     delete env['CLAUDE_CODE_OAUTH_TOKEN']

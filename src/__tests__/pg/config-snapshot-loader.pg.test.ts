@@ -1,6 +1,6 @@
 // The system_config snapshot loader (config-snapshot-loader.ts) against a real PostgreSQL: the rows, a database without the table
 // (the first boot before the baseline has run), a wrong password, an unreachable host, and no connection left open.
-// Runs through `npm run test:pg` / the pg-parity job (MARVEEN_PG_TEST_URL). Privacy: a throwaway database, a placeholder password.
+// Runs through `npm run test:pg` / the pg-parity job (FLEET_PG_TEST_URL). Privacy: a throwaway database, a placeholder password.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import pg from 'pg'
 import { createPgTestDb, type PgTestDb } from '../helpers/pg-test-db.js'

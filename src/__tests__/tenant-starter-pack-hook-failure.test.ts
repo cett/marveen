@@ -13,7 +13,7 @@ const HOME = vi.hoisted(() => {
   const dir = fs.mkdtempSync(path.join((require('node:os') as typeof import('node:os')).tmpdir(), 'starter-hook-'))
   const previous = process.env['HOME']
   process.env['HOME'] = dir
-  process.env['MARVEEN_STORE_DIR'] = path.join(dir, 'store')
+  process.env['FLEET_STORE_DIR'] = path.join(dir, 'store')
   return { dir, previous }
 })
 
@@ -36,7 +36,7 @@ useTestDb()
 
 afterAll(() => {
   if (HOME.previous === undefined) delete process.env['HOME']; else process.env['HOME'] = HOME.previous
-  delete process.env['MARVEEN_STORE_DIR']
+  delete process.env['FLEET_STORE_DIR']
   rmSync(HOME.dir, { recursive: true, force: true })
 })
 

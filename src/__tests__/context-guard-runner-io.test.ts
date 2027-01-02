@@ -140,7 +140,7 @@ vi.mock('../logger.js', () => ({
 vi.mock('../web/channel-monitor.js', () => ({
   hardRestartMainAgentChannels: mockHardRestartMainAgentChannels,
   lastMainRespawnAt: mockLastMainRespawnAt,
-  MARVEEN_POST_RESPAWN_GRACE_MS: 60_000,
+  FLEET_POST_RESPAWN_GRACE_MS: 60_000,
 }))
 
 vi.mock('../web/stuck-tool-call-watcher.js', () => ({

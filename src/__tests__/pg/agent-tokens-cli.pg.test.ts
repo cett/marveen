@@ -79,7 +79,7 @@ afterEach(async () => {
 async function freshDb(): Promise<PgTestDb> {
   const db = await createPgTestDb()
   made.push(db)
-  vi.stubEnv('MARVEEN_PG_URL', db.appUrl)
+  vi.stubEnv('FLEET_PG_URL', db.appUrl)
   return db
 }
 
@@ -538,7 +538,7 @@ describe('the entry: exit codes, the pool ended on every path, the boot never mi
 
   it('the boot never migrates, even with a migrate URL set in the environment', async () => {
     const db = await freshDb()
-    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', db.ownerUrl)
+    vi.stubEnv('FLEET_PG_MIGRATE_URL', db.ownerUrl)
 
     expect((await run('list')).code).toBe(0)
     expect(applyPgMigrations).not.toHaveBeenCalled()

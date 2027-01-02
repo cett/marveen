@@ -217,7 +217,7 @@ function vitestStep(ctx) {
 
   if (ctx.vitestMode === 'related') {
     if (!ctx.baseSha) return { rc: 2, seconds: 0, firstErrorLine: '--vitest related needs --base-sha <sha>' }
-    const env = { ...ctx.ambientEnv, MARVEEN_STORE_DIR: ctx.storeDir, HOME: ctx.homeDir }
+    const env = { ...ctx.ambientEnv, FLEET_STORE_DIR: ctx.storeDir, HOME: ctx.homeDir }
     return run('bash', [path.join(ctx.root, 'scripts/ci-vitest-related.sh'), ctx.baseSha], { root: ctx.root, env })
   }
 
@@ -228,7 +228,7 @@ function vitestStep(ctx) {
     onWait: (holder) => process.stderr.write(`t1: waiting for the vitest lock (held by pid ${holder ?? '?'})...\n`),
   })
   try {
-    const env = { ...ctx.ambientEnv, MARVEEN_STORE_DIR: ctx.storeDir, HOME: ctx.homeDir }
+    const env = { ...ctx.ambientEnv, FLEET_STORE_DIR: ctx.storeDir, HOME: ctx.homeDir }
     const first = vitestGuard(ctx, ['run'], env)
     if (first.rc === 0) return { ...first, note: null }
     const failed = parseFailedVitestFiles(first.output)

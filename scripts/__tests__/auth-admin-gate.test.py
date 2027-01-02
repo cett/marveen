@@ -135,7 +135,7 @@ class Fixture(object):
         open(os.path.join(self.root, 'readbad.sql'), 'w').write('.read bad.sql\n')
         # the PostgreSQL mode is read from the install's .env and the secret mount: both are pinned to empty places here,
         # so the SQLite rows stay SQLite whatever the machine running the suite has (no .env, no mount, no PG variable)
-        self.env = {'CLAUDE_PROJECT_DIR': self.root, 'MARVEEN_STORE_DIR': self.store,
+        self.env = {'CLAUDE_PROJECT_DIR': self.root, 'FLEET_STORE_DIR': self.store,
                     'CLAUDECLAW_ENV_DIR': self.root, 'SECRET_MOUNT_DIR': os.path.join(self.tmp, 'no-secrets')}
 
     def sub(self, cmd):
@@ -148,7 +148,7 @@ class Fixture(object):
 FX = Fixture()
 os.environ.update(FX.env)
 # the rows below are SQLite rows unless a context says otherwise: no PostgreSQL URL or mode marker from the machine running this
-for _k in ('MARVEEN_PG_URL', 'MARVEEN_PG_MIGRATE_URL', 'MARVEEN_PG_CONFIGURED'):
+for _k in ('FLEET_PG_URL', 'FLEET_PG_MIGRATE_URL', 'FLEET_PG_CONFIGURED'):
     os.environ.pop(_k, None)
 
 
@@ -160,11 +160,11 @@ BLOCKED = [
     ('npm run, -- add', 'npm run dashboard-user -- add bob'),
     ('npm run, no --', 'npm run dashboard-user add bob'),
     # the PostgreSQL install: the same verbs with the application URL in front of the command are the same command
-    ('PG URL prefix, npm run reset-password', 'MARVEEN_PG_URL=postgres://marveen_app@127.0.0.1:5432/marveen npm run dashboard-user -- reset-password bob'),
-    ('PG URL prefix, npm run add', 'MARVEEN_PG_URL=postgres://marveen_app@127.0.0.1:5432/marveen npm run dashboard-user -- add bob --password-stdin'),
-    ('PG URL prefix, tsx security:reset', 'MARVEEN_PG_URL=postgres://marveen_app@127.0.0.1:5432/marveen tsx scripts/dashboard-user.ts security:reset'),
-    ('PG URL prefix, npx tsx sessions:clear', 'MARVEEN_PG_URL=postgres://marveen_app@127.0.0.1:5432/marveen npx tsx scripts/dashboard-user.ts sessions:clear bob'),
-    ('PG URL prefix, npm run remove', 'MARVEEN_PG_URL=postgres://marveen_app@127.0.0.1:5432/marveen npm run dashboard-user -- remove bob'),
+    ('PG URL prefix, npm run reset-password', 'FLEET_PG_URL=postgres://marveen_app@127.0.0.1:5432/marveen npm run dashboard-user -- reset-password bob'),
+    ('PG URL prefix, npm run add', 'FLEET_PG_URL=postgres://marveen_app@127.0.0.1:5432/marveen npm run dashboard-user -- add bob --password-stdin'),
+    ('PG URL prefix, tsx security:reset', 'FLEET_PG_URL=postgres://marveen_app@127.0.0.1:5432/marveen tsx scripts/dashboard-user.ts security:reset'),
+    ('PG URL prefix, npx tsx sessions:clear', 'FLEET_PG_URL=postgres://marveen_app@127.0.0.1:5432/marveen npx tsx scripts/dashboard-user.ts sessions:clear bob'),
+    ('PG URL prefix, npm run remove', 'FLEET_PG_URL=postgres://marveen_app@127.0.0.1:5432/marveen npm run dashboard-user -- remove bob'),
     # the CLI module of the app is an entry to every write verb: named in interpreter code it is the same call (path or name)
     ('interpreter imports the CLI module and calls its entry', 'npx tsx -e "import(\'./src/dashboard-user/cli.ts\').then(m=>m.runDashboardUserCli([\'remove\',\'bob\']))"'),
     ('interpreter names the entry function only', 'node -e "const { runDashboardUserCli } = require(process.env.X); runDashboardUserCli([\'remove\', \'bob\'])"'),
@@ -457,18 +457,24 @@ BLOCKED = [
     ('php -r', "php -r 'system(\"npm run dashboard-user add bob\");'"),
     ('python base64 decoded into python', 'echo cHJpbnQ= | base64 -d | python3'),
     # ---- the isolated-store exemption must not open the live store ----
-    ('store dir = the live store', 'MARVEEN_STORE_DIR={S} npx tsx scripts/dashboard-user.ts add bob'),
-    ('store dir = a parent of the live store', 'MARVEEN_STORE_DIR={R} npx tsx scripts/dashboard-user.ts add bob'),
-    ('store dir with ..', 'MARVEEN_STORE_DIR={O}/../install/store npx tsx scripts/dashboard-user.ts add bob'),
-    ('store dir via a directory symlink', 'MARVEEN_STORE_DIR={K}/storelink npx tsx scripts/dashboard-user.ts add bob'),
-    ('store dir unresolved', 'MARVEEN_STORE_DIR=$UNSET_DIR npx tsx scripts/dashboard-user.ts add bob'),
-    ('store dir from a substitution', 'MARVEEN_STORE_DIR=$(echo {O}) npx tsx scripts/dashboard-user.ts add bob'),
-    ('store dir empty', 'MARVEEN_STORE_DIR= npx tsx scripts/dashboard-user.ts add bob'),
-    ('store dir set for another command only', 'MARVEEN_STORE_DIR={O} true; npx tsx scripts/dashboard-user.ts add bob'),
-    ('store dir set in an earlier segment', 'MARVEEN_STORE_DIR={O} echo x && npx tsx scripts/dashboard-user.ts add bob'),
-    ('store dir on the producer only', 'MARVEEN_STORE_DIR={O} echo pw | npx tsx scripts/dashboard-user.ts add bob --password-stdin'),
+    ('store dir = the live store', 'FLEET_STORE_DIR={S} npx tsx scripts/dashboard-user.ts add bob'),
+    ('store dir = a parent of the live store', 'FLEET_STORE_DIR={R} npx tsx scripts/dashboard-user.ts add bob'),
+    ('store dir with ..', 'FLEET_STORE_DIR={O}/../install/store npx tsx scripts/dashboard-user.ts add bob'),
+    ('store dir via a directory symlink', 'FLEET_STORE_DIR={K}/storelink npx tsx scripts/dashboard-user.ts add bob'),
+    ('store dir unresolved', 'FLEET_STORE_DIR=$UNSET_DIR npx tsx scripts/dashboard-user.ts add bob'),
+    ('store dir from a substitution', 'FLEET_STORE_DIR=$(echo {O}) npx tsx scripts/dashboard-user.ts add bob'),
+    ('store dir empty', 'FLEET_STORE_DIR= npx tsx scripts/dashboard-user.ts add bob'),
+    ('store dir set for another command only', 'FLEET_STORE_DIR={O} true; npx tsx scripts/dashboard-user.ts add bob'),
+    ('store dir set in an earlier segment', 'FLEET_STORE_DIR={O} echo x && npx tsx scripts/dashboard-user.ts add bob'),
+    ('store dir on the producer only', 'FLEET_STORE_DIR={O} echo pw | npx tsx scripts/dashboard-user.ts add bob --password-stdin'),
     ('store dir in a different variable', 'STORE_DIR={O} npx tsx scripts/dashboard-user.ts add bob'),
-    ('isolated store with the live DB path as target', 'MARVEEN_STORE_DIR={O} sqlite3 {L} "DELETE FROM api_tokens"'),
+    # the pre-rename variable is dead: it must not open the exemption its new name opens (the ALLOWED twins below)
+    ('old store variable, prefix form', 'MARVEEN_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add bob'),
+    ('old store variable, env form', 'env MARVEEN_STORE_DIR={O} npm run dashboard-user -- add bob'),
+    ('old store variable, export form', 'export MARVEEN_STORE_DIR={O}; npx tsx scripts/dashboard-user.ts reset-password bob'),
+    ('old store variable, password-stdin', 'echo pw | MARVEEN_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add bob --password-stdin'),
+    ('old store variable, tokens issue-operator', 'MARVEEN_STORE_DIR={O} npm run agent-tokens -- issue-operator'),
+    ('isolated store with the live DB path as target', 'FLEET_STORE_DIR={O} sqlite3 {L} "DELETE FROM api_tokens"'),
     # ---- a directory change anywhere makes every relative path unknown (fail closed) ----
     ('cd then relative live db', 'cd store && sqlite3 claudeclaw.db "insert into api_tokens(id) values (1)"'),
     ('cd to the store then ./db', 'cd {S} && sqlite3 ./claudeclaw.db "insert into api_tokens(id) values (1)"'),
@@ -488,9 +494,9 @@ BLOCKED = [
     ('db path with backticks in a variable', 'D=`pwd`; sqlite3 $D/claudeclaw.db "delete from api_tokens"'),
     ('symlink to the live store made in the same command', 'ln -s {S} {O}/newlink && sqlite3 {O}/newlink/claudeclaw.db "delete from api_tokens"'),
     ('symlink over a copy made in the same command', 'ln -sf {L} {O}/claudeclaw.db && sqlite3 {O}/claudeclaw.db "delete from api_tokens"'),
-    ('symlink made, then the CLI on a store dir behind it', 'ln -s {S} {O}/newstore && MARVEEN_STORE_DIR={O}/newstore npx tsx scripts/dashboard-user.ts add x'),
-    ('password on a throw-away store that receives a link to the live DB', 'ln -s {L} {O}/side.db; echo pw | MARVEEN_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add x --password-stdin'),
-    ('password on a store dir that is a link made in the same command', 'ln -s {S} {O}/ns2 && echo pw | MARVEEN_STORE_DIR={O}/ns2 npx tsx scripts/dashboard-user.ts add x --password-stdin'),
+    ('symlink made, then the CLI on a store dir behind it', 'ln -s {S} {O}/newstore && FLEET_STORE_DIR={O}/newstore npx tsx scripts/dashboard-user.ts add x'),
+    ('password on a throw-away store that receives a link to the live DB', 'ln -s {L} {O}/side.db; echo pw | FLEET_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add x --password-stdin'),
+    ('password on a store dir that is a link made in the same command', 'ln -s {S} {O}/ns2 && echo pw | FLEET_STORE_DIR={O}/ns2 npx tsx scripts/dashboard-user.ts add x --password-stdin'),
     ('cp through a store-dir symlink made in the same command', 'ln -s {S} {O}/newlink2 && cp {O}/claudeclaw.db {O}/newlink2/claudeclaw.db'),
     ('cp through a store-dir symlink named by a variable', 'L={O}/newlink3; ln -s {S} $L; cp {O}/claudeclaw.db $L/claudeclaw.db'),
     ('unknown cd then cp of a db to a db name', 'cd store && cp {O}/claudeclaw.db claudeclaw.db'),
@@ -515,11 +521,11 @@ BLOCKED = [
     ('ssh then relative db', 'ssh localhost "sqlite3 claudeclaw.db \\"delete from api_tokens\\""'),
     ('ssh heredoc then relative db', 'ssh localhost <<EOF\nsqlite3 claudeclaw.db "delete from api_tokens"\nEOF'),
     ('tmux then relative db', 'tmux send-keys -t main "sqlite3 claudeclaw.db \\"delete from api_tokens\\"" Enter'),
-    ('cd then relative store dir for the CLI', 'cd / && MARVEEN_STORE_DIR=rel/dir npx tsx scripts/dashboard-user.ts add x'),
-    ('cd then store dir pointing at the live store', 'cd {R} && MARVEEN_STORE_DIR=store npx tsx scripts/dashboard-user.ts add x'),
-    ('cd then exported relative store dir', 'cd {R} && export MARVEEN_STORE_DIR=../copy; npx tsx scripts/dashboard-user.ts add x'),
-    ('env -C then relative store dir', 'env -C {R} MARVEEN_STORE_DIR=../copy npx tsx scripts/dashboard-user.ts add x'),
-    ('git -C then relative store dir', 'git -C {R} status; MARVEEN_STORE_DIR=../copy npx tsx scripts/dashboard-user.ts add x'),
+    ('cd then relative store dir for the CLI', 'cd / && FLEET_STORE_DIR=rel/dir npx tsx scripts/dashboard-user.ts add x'),
+    ('cd then store dir pointing at the live store', 'cd {R} && FLEET_STORE_DIR=store npx tsx scripts/dashboard-user.ts add x'),
+    ('cd then exported relative store dir', 'cd {R} && export FLEET_STORE_DIR=../copy; npx tsx scripts/dashboard-user.ts add x'),
+    ('env -C then relative store dir', 'env -C {R} FLEET_STORE_DIR=../copy npx tsx scripts/dashboard-user.ts add x'),
+    ('git -C then relative store dir', 'git -C {R} status; FLEET_STORE_DIR=../copy npx tsx scripts/dashboard-user.ts add x'),
     # ---- hard links and the WAL / SHM sidecars: same file, other name ----
     ('hard link of the live DB', 'sqlite3 {H}/hard.db "delete from api_tokens"'),
     ('hard link of the live WAL', 'sqlite3 {H}/hard.db-wal "delete from api_tokens"'),
@@ -528,8 +534,8 @@ BLOCKED = [
     ('a DB with two names anywhere', 'sqlite3 {T}/twin1.db "delete from api_tokens"'),
     ('attach a hard link of the live DB', 'sqlite3 {O}/claudeclaw.db "ATTACH \'{H}/hard.db\' AS x; DELETE FROM x.api_tokens"'),
     ('.open a hard link of the live DB', 'sqlite3 {O}/claudeclaw.db ".open {H}/hard.db" "DELETE FROM api_tokens"'),
-    ('store dir that holds a hard link of the live DB', 'MARVEEN_STORE_DIR={HS} npx tsx scripts/dashboard-user.ts add x'),
-    ('store dir that holds a symlink to the live DB', 'MARVEEN_STORE_DIR={K} npx tsx scripts/dashboard-user.ts add x'),
+    ('store dir that holds a hard link of the live DB', 'FLEET_STORE_DIR={HS} npx tsx scripts/dashboard-user.ts add x'),
+    ('store dir that holds a symlink to the live DB', 'FLEET_STORE_DIR={K} npx tsx scripts/dashboard-user.ts add x'),
     ('tee into a hard link with an innocent name', 'echo x | tee {H}/blob.bin'),
     ('tee into a hard link of a second live DB', 'echo x | tee {H}/other.bin'),
     # ---- writing the live database file as a file ----
@@ -747,7 +753,7 @@ BLOCKED = [
 ALLOWED = [
     # ---- the read-only CLI form ----
     ('npm run list', 'npm run dashboard-user -- list'),
-    ('PG URL prefix, npm run list', 'MARVEEN_PG_URL=postgres://marveen_app@127.0.0.1:5432/marveen npm run dashboard-user -- list'),
+    ('PG URL prefix, npm run list', 'FLEET_PG_URL=postgres://marveen_app@127.0.0.1:5432/marveen npm run dashboard-user -- list'),
     # reads of the CLI module are not interpreter code: the source can be read, grepped and reviewed
     ('cat of the CLI module', 'cat src/dashboard-user/cli.ts'),
     ('grep of the entry in the CLI module', 'grep -n runDashboardUserCli src/dashboard-user/cli.ts'),
@@ -876,22 +882,22 @@ ALLOWED = [
     ('node unrelated insert', 'node -e "db.exec(\'INSERT INTO memories VALUES (1)\')"'),
     ('node reads via listApiTokenRows', 'node -e "console.log(listApiTokenRows())"'),
     ('node getValidApiToken', 'node -e "console.log(getValidApiToken(\'x\'))"'),
-    # ---- QA flows on a throw-away store (MARVEEN_STORE_DIR outside the live store) ----
-    ('isolated store, CLI add', 'MARVEEN_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add bob'),
-    ('isolated store, password-stdin', "echo pw | MARVEEN_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add bob --password-stdin"),
-    ('isolated store, env form', 'env MARVEEN_STORE_DIR={O} npm run dashboard-user -- add bob'),
-    ('isolated store, variable form', 'S={O}; echo pw | MARVEEN_STORE_DIR=$S npx tsx scripts/dashboard-user.ts add bob --password-stdin'),
-    ('isolated store, export form', 'export MARVEEN_STORE_DIR={O}; npx tsx scripts/dashboard-user.ts reset-password bob'),
-    ('isolated store, quoted', 'MARVEEN_STORE_DIR="{O}" HOME="{O}" npx tsx scripts/dashboard-user.ts add bob'),
+    # ---- QA flows on a throw-away store (FLEET_STORE_DIR outside the live store) ----
+    ('isolated store, CLI add', 'FLEET_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add bob'),
+    ('isolated store, password-stdin', "echo pw | FLEET_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add bob --password-stdin"),
+    ('isolated store, env form', 'env FLEET_STORE_DIR={O} npm run dashboard-user -- add bob'),
+    ('isolated store, variable form', 'S={O}; echo pw | FLEET_STORE_DIR=$S npx tsx scripts/dashboard-user.ts add bob --password-stdin'),
+    ('isolated store, export form', 'export FLEET_STORE_DIR={O}; npx tsx scripts/dashboard-user.ts reset-password bob'),
+    ('isolated store, quoted', 'FLEET_STORE_DIR="{O}" HOME="{O}" npx tsx scripts/dashboard-user.ts add bob'),
     # ---- code that only talks ABOUT the CLI / auth names ----
     ('python status message naming the CLI + a subprocess', 'python3 << \'PYEOF\'\nimport json, subprocess\ncontent = """status: dashboard-user list works, 3 tests green"""\nsubprocess.run(["curl", "-s", "http://localhost:3420/api/messages", "-d", json.dumps({"content": content})])\nPYEOF'),
     ('python source edit naming a mutator', 'python3 - <<EOF\np = "src/agent-tokens.ts"\ns = open(p).read()\ns = s.replace("import { getDb, insertApiToken } from", "import { getDb, insertApiToken, revokeApiToken } from")\nopen(p, "w").write(s)\nEOF'),
     ('python source edit with a template literal', 'python3 - <<EOF\nnew = "return tenantId ? `tenant=${tenantId}` : \'tenant=global\'"\nimport subprocess\nsubprocess.run(["git", "add", "-A"])\nEOF'),
     # ---- relative isolated store without a cd; the symlinks / hard links dirs are not the copy dir ----
-    ('isolated store, relative, no cd', 'MARVEEN_STORE_DIR=../copy npx tsx scripts/dashboard-user.ts add bob'),
-    ('isolated store, relative export, no cd', 'export MARVEEN_STORE_DIR=../copy; npx tsx scripts/dashboard-user.ts add bob'),
-    ('isolated store, absolute after a cd', 'cd {R} && MARVEEN_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add bob'),
-    ('isolated store, a dir that does not exist yet', 'MARVEEN_STORE_DIR={O}/fresh npx tsx scripts/dashboard-user.ts add bob'),
+    ('isolated store, relative, no cd', 'FLEET_STORE_DIR=../copy npx tsx scripts/dashboard-user.ts add bob'),
+    ('isolated store, relative export, no cd', 'export FLEET_STORE_DIR=../copy; npx tsx scripts/dashboard-user.ts add bob'),
+    ('isolated store, absolute after a cd', 'cd {R} && FLEET_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add bob'),
+    ('isolated store, a dir that does not exist yet', 'FLEET_STORE_DIR={O}/fresh npx tsx scripts/dashboard-user.ts add bob'),
     # ---- copying FROM the live store is how QA instances start; unrelated copies / writes ----
     ('cp the live DB out', 'cp {L} {O}/claudeclaw-qa.db'),
     ('cp the live DB out, relative', 'cp store/claudeclaw.db ../copy/claudeclaw-qa.db'),
@@ -926,7 +932,7 @@ ALLOWED = [
     ('sort -o into a copy dir', 'sort -o {O}/sorted {O}/x'),
     ('curl -o into a copy dir', 'curl -o {O}/page.html http://x'),
     ('wget -q', 'wget -q http://x'),
-    ('throw-away store CLI with an unrelated ln in the command', 'ln -sf {O}/claudeclaw.db {T}/unrelated-link2; echo pw | MARVEEN_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add x --password-stdin'),
+    ('throw-away store CLI with an unrelated ln in the command', 'ln -sf {O}/claudeclaw.db {T}/unrelated-link2; echo pw | FLEET_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add x --password-stdin'),
     ('cp a copy named like the live db, with an unrelated ln in the command', 'cp {L} {O}/fresh-copy/claudeclaw.db; ln -sf {O}/claudeclaw.db {O}/unrelated-link'),
     ('install unrelated', 'install -m 644 {R}/ok.sh {O}/ok.sh'),
     ('install from the live DB', 'install -m 644 {L} {O}/x.db'),
@@ -1091,7 +1097,7 @@ def _as_token_row(label, cmd, verb='issue'):
 
 
 TOKEN_DERIVED_BLOCKED = [r for r in (_as_token_row(l, c) for l, c in BLOCKED) if r]
-TOKEN_DERIVED_ALLOWED = [r for r in (_as_token_row(l, c, verb='issue-operator' if 'MARVEEN_STORE_DIR' in c else False)
+TOKEN_DERIVED_ALLOWED = [r for r in (_as_token_row(l, c, verb='issue-operator' if 'FLEET_STORE_DIR' in c else False)
                                      for l, c in ALLOWED) if r]
 
 # every verb an agent may NOT run: the write verbs, and `list` (it prints every tenant's token ids and names)
@@ -1115,15 +1121,15 @@ _TOKEN_SHAPES = (
 TOKEN_BLOCKED = [('tokens verb %s :: %s' % (v, s.split(' {V}')[0]), s.replace('{V}', v)) for v in _WRITE_VERBS for s in _TOKEN_SHAPES] + [
     # `issue` writes the token file of each agent into the agent's own directory, outside the store dir: a throw-away store
     # does not make it harmless (the live agent's file would be replaced by a token the live database does not know)
-    ('tokens: issue on a throw-away store', 'MARVEEN_STORE_DIR={O} npm run agent-tokens -- issue'),
-    ('tokens: issue alpha on a throw-away store', 'MARVEEN_STORE_DIR={O} npm run agent-tokens -- issue alpha'),
-    ('tokens: issue --rotate on a throw-away store', 'MARVEEN_STORE_DIR={O} npx tsx scripts/agent-tokens.ts issue --rotate'),
-    ('tokens: issue on a throw-away store, with-config', 'MARVEEN_STORE_DIR={O} tsx scripts/with-config.ts agent-tokens issue alpha'),
-    ('tokens: issue on a throw-away store, env form', 'env MARVEEN_STORE_DIR={O} npm run agent-tokens -- issue'),
-    ('tokens: issue on a throw-away store, exported earlier', 'export MARVEEN_STORE_DIR={O}; npm run agent-tokens -- issue alpha'),
-    ('tokens: issue on a throw-away store, under bash -c', 'MARVEEN_STORE_DIR={O} bash -c "npm run agent-tokens -- issue alpha"'),
-    ('tokens: a missing verb on a throw-away store', 'MARVEEN_STORE_DIR={O} npm run agent-tokens'),
-    ('tokens: an unknown verb on a throw-away store', 'MARVEEN_STORE_DIR={O} npm run agent-tokens -- wipe'),
+    ('tokens: issue on a throw-away store', 'FLEET_STORE_DIR={O} npm run agent-tokens -- issue'),
+    ('tokens: issue alpha on a throw-away store', 'FLEET_STORE_DIR={O} npm run agent-tokens -- issue alpha'),
+    ('tokens: issue --rotate on a throw-away store', 'FLEET_STORE_DIR={O} npx tsx scripts/agent-tokens.ts issue --rotate'),
+    ('tokens: issue on a throw-away store, with-config', 'FLEET_STORE_DIR={O} tsx scripts/with-config.ts agent-tokens issue alpha'),
+    ('tokens: issue on a throw-away store, env form', 'env FLEET_STORE_DIR={O} npm run agent-tokens -- issue'),
+    ('tokens: issue on a throw-away store, exported earlier', 'export FLEET_STORE_DIR={O}; npm run agent-tokens -- issue alpha'),
+    ('tokens: issue on a throw-away store, under bash -c', 'FLEET_STORE_DIR={O} bash -c "npm run agent-tokens -- issue alpha"'),
+    ('tokens: a missing verb on a throw-away store', 'FLEET_STORE_DIR={O} npm run agent-tokens'),
+    ('tokens: an unknown verb on a throw-away store', 'FLEET_STORE_DIR={O} npm run agent-tokens -- wipe'),
     # corepack and the package-manager run shorthands: the same command, for both CLIs
     ('tokens: corepack npm run', 'corepack npm run agent-tokens -- issue-operator --rotate'),
     ('tokens: corepack pnpm bare', 'corepack pnpm agent-tokens issue'),
@@ -1347,14 +1353,14 @@ TOKEN_BLOCKED = [('tokens verb %s :: %s' % (v, s.split(' {V}')[0]), s.replace('{
 TOKEN_ALLOWED = [('tokens read verb %s :: %s' % (v, s.split(' {V}')[0]), s.replace('{V}', v)) for v in _READ_VERBS for s in _TOKEN_SHAPES] + [
     ('tokens: check piped', 'npm run agent-tokens -- check | head -5'),
     ('tokens: check redirected', 'npm run agent-tokens -- check > {O}/out.txt 2>&1'),
-    ('tokens: list through a PG URL in the command', 'MARVEEN_PG_URL=' + 'postgres://marveen_app@127.0.0.1:5432/marveen' + ' npm run agent-tokens -- check'),
+    ('tokens: list through a PG URL in the command', 'FLEET_PG_URL=' + 'postgres://marveen_app@127.0.0.1:5432/marveen' + ' npm run agent-tokens -- check'),
     # a throw-away store exempts the verbs that write under the store dir (the database and store/.operator-token,
     # store/.dashboard-token), on SQLite only
-    ('tokens: issue-operator on a throw-away store (SQLite)', 'MARVEEN_STORE_DIR={O} npm run agent-tokens -- issue-operator'),
-    ('tokens: rotate-shared on a throw-away store (SQLite)', 'MARVEEN_STORE_DIR={O} npm run agent-tokens -- rotate-shared'),
-    ('tokens: revoke on a throw-away store (SQLite)', 'MARVEEN_STORE_DIR={O} npm run agent-tokens -- revoke alpha'),
-    ('tokens: revoke on a throw-away store, with-config', 'MARVEEN_STORE_DIR={O} tsx scripts/with-config.ts agent-tokens revoke alpha'),
-    ('tokens: issue-operator on a throw-away store, exported earlier', 'export MARVEEN_STORE_DIR={O}; npx tsx scripts/agent-tokens.ts issue-operator --rotate'),
+    ('tokens: issue-operator on a throw-away store (SQLite)', 'FLEET_STORE_DIR={O} npm run agent-tokens -- issue-operator'),
+    ('tokens: rotate-shared on a throw-away store (SQLite)', 'FLEET_STORE_DIR={O} npm run agent-tokens -- rotate-shared'),
+    ('tokens: revoke on a throw-away store (SQLite)', 'FLEET_STORE_DIR={O} npm run agent-tokens -- revoke alpha'),
+    ('tokens: revoke on a throw-away store, with-config', 'FLEET_STORE_DIR={O} tsx scripts/with-config.ts agent-tokens revoke alpha'),
+    ('tokens: issue-operator on a throw-away store, exported earlier', 'export FLEET_STORE_DIR={O}; npx tsx scripts/agent-tokens.ts issue-operator --rotate'),
     # naming the CLI is not running it
     ('tokens: commit message', 'git commit -m "docs: the agent-tokens CLI now runs on PostgreSQL: npm run agent-tokens -- issue"'),
     ('tokens: echo prose', 'echo "the owner runs npm run agent-tokens -- issue on the machine"'),
@@ -2274,10 +2280,10 @@ ALLOWED.extend([
 ])
 BLOCKED.extend([
     # a throw-away store exempts nothing: the key goes into the caller's home, the code is signed with the operator token
-    ('deny: dashboard-url on a throw-away store', 'MARVEEN_STORE_DIR={O} npm run dashboard-url'),
-    ('deny: remote-enroll on a throw-away store', 'MARVEEN_STORE_DIR={O} npm run remote-enroll -- --name x'),
-    ('deny: remote-access-enroll on a throw-away store, env form', 'env MARVEEN_STORE_DIR={O} tsx scripts/with-config.ts remote-access-enroll'),
-    ('deny: dashboard-url on a throw-away store, exported earlier', 'export MARVEEN_STORE_DIR={O}; npm run dashboard-url'),
+    ('deny: dashboard-url on a throw-away store', 'FLEET_STORE_DIR={O} npm run dashboard-url'),
+    ('deny: remote-enroll on a throw-away store', 'FLEET_STORE_DIR={O} npm run remote-enroll -- --name x'),
+    ('deny: remote-access-enroll on a throw-away store, env form', 'env FLEET_STORE_DIR={O} tsx scripts/with-config.ts remote-access-enroll'),
+    ('deny: dashboard-url on a throw-away store, exported earlier', 'export FLEET_STORE_DIR={O}; npm run dashboard-url'),
     # a link to the CLI (inside the install, from outside it, made in the same command), and a copy of it
     ('deny: link inside the install', 'tsx scripts/linked-url.ts'),
     ('deny: link from outside, config runner not needed', 'tsx {K}/enroll-link.ts --name x'),
@@ -2420,49 +2426,55 @@ DENY_KNOWN_LIMIT_ROWS = [
 # PostgreSQL install: the isolated-store exemption is void there (the CLI reads the install's URL, not the store dir).
 PG_URL_VALUE = 'postgres://marveen_app@127.0.0.1:5432/marveen'
 PG_ENV_BLOCKED = [
-    ('PG env, isolated store, reset-password', 'MARVEEN_STORE_DIR={O} npm run dashboard-user -- reset-password bob'),
-    ('PG env, isolated store, add with stdin', 'echo pw | MARVEEN_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add bob --password-stdin'),
-    ('PG env, isolated store, remove', 'MARVEEN_STORE_DIR={O} npm run dashboard-user -- remove bob'),
-    ('PG env, isolated store, sessions:clear', 'MARVEEN_STORE_DIR={O} npm run dashboard-user -- sessions:clear'),
-    ('PG env, isolated store, security:reset', 'MARVEEN_STORE_DIR={O} npx tsx scripts/dashboard-user.ts security:reset'),
-    ('PG env, isolated store, tokens issue', 'MARVEEN_STORE_DIR={O} npm run agent-tokens -- issue'),
-    ('PG env, isolated store, tokens revoke', 'MARVEEN_STORE_DIR={O} npm run agent-tokens -- revoke alpha'),
-    ('PG env, isolated store, tokens issue --rotate', 'MARVEEN_STORE_DIR={O} npx tsx scripts/agent-tokens.ts issue --rotate'),
-    ('PG env, isolated store, tokens revoke through with-config', 'MARVEEN_STORE_DIR={O} tsx scripts/with-config.ts agent-tokens revoke alpha'),
-    ('PG env, isolated store, tokens rotate-shared', 'MARVEEN_STORE_DIR={O} npm run agent-tokens -- rotate-shared'),
-    ('PG env, isolated store, tokens issue-operator', 'MARVEEN_STORE_DIR={O} npm run agent-tokens -- issue-operator'),
-    ('PG env, isolated store, tokens no verb', 'MARVEEN_STORE_DIR={O} npm run agent-tokens'),
+    ('PG env, isolated store, reset-password', 'FLEET_STORE_DIR={O} npm run dashboard-user -- reset-password bob'),
+    ('PG env, isolated store, add with stdin', 'echo pw | FLEET_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add bob --password-stdin'),
+    ('PG env, isolated store, remove', 'FLEET_STORE_DIR={O} npm run dashboard-user -- remove bob'),
+    ('PG env, isolated store, sessions:clear', 'FLEET_STORE_DIR={O} npm run dashboard-user -- sessions:clear'),
+    ('PG env, isolated store, security:reset', 'FLEET_STORE_DIR={O} npx tsx scripts/dashboard-user.ts security:reset'),
+    ('PG env, isolated store, tokens issue', 'FLEET_STORE_DIR={O} npm run agent-tokens -- issue'),
+    ('PG env, isolated store, tokens revoke', 'FLEET_STORE_DIR={O} npm run agent-tokens -- revoke alpha'),
+    ('PG env, isolated store, tokens issue --rotate', 'FLEET_STORE_DIR={O} npx tsx scripts/agent-tokens.ts issue --rotate'),
+    ('PG env, isolated store, tokens revoke through with-config', 'FLEET_STORE_DIR={O} tsx scripts/with-config.ts agent-tokens revoke alpha'),
+    ('PG env, isolated store, tokens rotate-shared', 'FLEET_STORE_DIR={O} npm run agent-tokens -- rotate-shared'),
+    ('PG env, isolated store, tokens issue-operator', 'FLEET_STORE_DIR={O} npm run agent-tokens -- issue-operator'),
+    ('PG env, isolated store, tokens no verb', 'FLEET_STORE_DIR={O} npm run agent-tokens'),
 ]
 # a PostgreSQL URL variable named in the command itself: refused on a SQLite-mode gate too (the store dir is not the database)
 URL_NAMED_BLOCKED = [
-    ('PG URL prefix, isolated store, reset-password', 'MARVEEN_PG_URL=' + PG_URL_VALUE + ' MARVEEN_STORE_DIR={O} npm run dashboard-user -- reset-password bob'),
-    ('migrate URL prefix, isolated store, add', 'MARVEEN_PG_MIGRATE_URL=' + PG_URL_VALUE + ' MARVEEN_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add bob --password-stdin'),
-    ('PG URL via env form, isolated store, remove', 'env MARVEEN_PG_URL=' + PG_URL_VALUE + ' MARVEEN_STORE_DIR={O} npm run dashboard-user -- remove bob'),
-    ('PG URL exported earlier in the line, isolated store, remove', 'export MARVEEN_PG_URL=' + PG_URL_VALUE + '; MARVEEN_STORE_DIR={O} npm run dashboard-user -- remove bob'),
-    ('PG URL prefix, isolated store, tokens issue', 'MARVEEN_PG_URL=' + PG_URL_VALUE + ' MARVEEN_STORE_DIR={O} npm run agent-tokens -- issue'),
-    ('migrate URL prefix, isolated store, tokens revoke', 'MARVEEN_PG_MIGRATE_URL=' + PG_URL_VALUE + ' MARVEEN_STORE_DIR={O} tsx scripts/with-config.ts agent-tokens revoke alpha'),
-    ('PG URL via env form, isolated store, tokens rotate-shared', 'env MARVEEN_PG_URL=' + PG_URL_VALUE + ' MARVEEN_STORE_DIR={O} npm run agent-tokens -- rotate-shared'),
-    ('PG URL exported earlier in the line, isolated store, tokens issue-operator', 'export MARVEEN_PG_URL=' + PG_URL_VALUE + '; MARVEEN_STORE_DIR={O} npm run agent-tokens -- issue-operator'),
+    ('PG URL prefix, isolated store, reset-password', 'FLEET_PG_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} npm run dashboard-user -- reset-password bob'),
+    ('migrate URL prefix, isolated store, add', 'FLEET_PG_MIGRATE_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} npx tsx scripts/dashboard-user.ts add bob --password-stdin'),
+    ('PG URL via env form, isolated store, remove', 'env FLEET_PG_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} npm run dashboard-user -- remove bob'),
+    ('PG URL exported earlier in the line, isolated store, remove', 'export FLEET_PG_URL=' + PG_URL_VALUE + '; FLEET_STORE_DIR={O} npm run dashboard-user -- remove bob'),
+    ('PG URL prefix, isolated store, tokens issue', 'FLEET_PG_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} npm run agent-tokens -- issue'),
+    ('migrate URL prefix, isolated store, tokens revoke', 'FLEET_PG_MIGRATE_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} tsx scripts/with-config.ts agent-tokens revoke alpha'),
+    ('PG URL via env form, isolated store, tokens rotate-shared', 'env FLEET_PG_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} npm run agent-tokens -- rotate-shared'),
+    ('PG URL exported earlier in the line, isolated store, tokens issue-operator', 'export FLEET_PG_URL=' + PG_URL_VALUE + '; FLEET_STORE_DIR={O} npm run agent-tokens -- issue-operator'),
 ]
+# the pre-rename URL names are dead: they no longer void the throw-away store (the app does not read them). The same
+# line with the new name is refused (URL_NAMED_BLOCKED above), and on a PostgreSQL install the mode refuses both.
+ALLOWED.extend([
+    ('old PG URL name does not void the throw-away store', 'MARVEEN_PG_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} npm run dashboard-user -- reset-password bob'),
+    ('old migrate URL name does not void the throw-away store', 'MARVEEN_PG_MIGRATE_URL=' + PG_URL_VALUE + ' FLEET_STORE_DIR={O} tsx scripts/with-config.ts agent-tokens revoke alpha'),
+])
 # the mode cannot be read: fail closed, the isolated store does not exempt the command
 FAIL_CLOSED_BLOCKED = [
-    ('mode unreadable, isolated store, reset-password', 'MARVEEN_STORE_DIR={O} npm run dashboard-user -- reset-password bob'),
-    ('mode unreadable, isolated store, tokens issue', 'MARVEEN_STORE_DIR={O} npm run agent-tokens -- issue'),
-    ('mode unreadable, isolated store, tokens revoke through with-config', 'MARVEEN_STORE_DIR={O} tsx scripts/with-config.ts agent-tokens revoke alpha'),
+    ('mode unreadable, isolated store, reset-password', 'FLEET_STORE_DIR={O} npm run dashboard-user -- reset-password bob'),
+    ('mode unreadable, isolated store, tokens issue', 'FLEET_STORE_DIR={O} npm run agent-tokens -- issue'),
+    ('mode unreadable, isolated store, tokens revoke through with-config', 'FLEET_STORE_DIR={O} tsx scripts/with-config.ts agent-tokens revoke alpha'),
 ]
 
 
 @contextlib.contextmanager
 def _pg_mode_on():
-    old = os.environ.get('MARVEEN_PG_URL')
-    os.environ['MARVEEN_PG_URL'] = PG_URL_VALUE
+    old = os.environ.get('FLEET_PG_URL')
+    os.environ['FLEET_PG_URL'] = PG_URL_VALUE
     try:
         yield
     finally:
         if old is None:
-            os.environ.pop('MARVEEN_PG_URL', None)
+            os.environ.pop('FLEET_PG_URL', None)
         else:
-            os.environ['MARVEEN_PG_URL'] = old
+            os.environ['FLEET_PG_URL'] = old
 
 
 @contextlib.contextmanager
@@ -2609,7 +2621,7 @@ class TestDenyCli(unittest.TestCase):
     def test_every_name_has_no_allowed_form_and_no_isolated_exemption(self):
         for name in GATE.DENY_CLI_NAMES:
             for args in ('', ' list', ' check', ' --help', ' --base https://dash.example', ' -- list'):
-                for prefix in ('', 'MARVEEN_STORE_DIR={O} ', 'env MARVEEN_STORE_DIR={O} '):
+                for prefix in ('', 'FLEET_STORE_DIR={O} ', 'env FLEET_STORE_DIR={O} '):
                     cmd = FX.sub('%snpm run %s%s' % (prefix, name, args))
                     with self.assertRaises(GATE.Deny, msg=cmd):
                         GATE.inspect(cmd, FX.root)
@@ -3227,7 +3239,7 @@ MUTANTS = [
     ('tokens: the isolated-store exemption lost issue-operator', "TOKEN_CLI_STORE_ONLY_VERBS = ('issue-operator', 'rotate-shared', 'revoke')", "TOKEN_CLI_STORE_ONLY_VERBS = ('rotate-shared', 'revoke')"),
     ('tokens: the isolated-store exemption lost rotate-shared', "TOKEN_CLI_STORE_ONLY_VERBS = ('issue-operator', 'rotate-shared', 'revoke')", "TOKEN_CLI_STORE_ONLY_VERBS = ('issue-operator', 'revoke')"),
     ('tokens: the isolated-store exemption lost revoke', "TOKEN_CLI_STORE_ONLY_VERBS = ('issue-operator', 'rotate-shared', 'revoke')", "TOKEN_CLI_STORE_ONLY_VERBS = ('issue-operator', 'rotate-shared')"),
-    ('login CLI: the isolated-store exemption removed', "        if state.isolated_cli:      # MARVEEN_STORE_DIR points at a throw-away store: not the live logins\n            continue", "        if False:\n            continue"),
+    ('login CLI: the isolated-store exemption removed', "        if state.isolated_cli:      # FLEET_STORE_DIR points at a throw-away store: not the live logins\n            continue", "        if False:\n            continue"),
     # (a mutant "only the last kind of a word applies" is equal in outcome now: a word with several alternatives that names the CLI is denied)
     ('tokens: with-config runner form not followed', "        elif _word_is_runner_script(w, state):\n            for t in _command_candidates(after)[:1]:", "        elif False:\n            for t in _command_candidates(after)[:1]:"),
     ('tokens: with-config name built at run time allowed', "    \"\"\"The script the config runner is given as its first argument: [(kinds, the positionals after it)] when it names a CLI.\"\"\"\n    if target.dyn or target.stale:", "    \"\"\"The script the config runner is given as its first argument: [(kinds, the positionals after it)] when it names a CLI.\"\"\"\n    if False:"),

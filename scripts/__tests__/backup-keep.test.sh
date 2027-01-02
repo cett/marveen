@@ -55,7 +55,7 @@ esac
 PGSTUB
   chmod 755 "$r/pgbin/pgstub"
   for t in psql pg_dump pg_restore; do ln -s pgstub "$r/pgbin/$t"; done
-  printf '*:*:*:*:stub\n' > "$r/home/.pgpass-marveen-backup"; chmod 600 "$r/home/.pgpass-marveen-backup"
+  printf '*:*:*:*:stub\n' > "$r/home/.pgpass-fleet-backup"; chmod 600 "$r/home/.pgpass-fleet-backup"
   # a valid stamp per archive (month 1 or 2, day 1..28): up to 56 older archives, each one a day apart
   for ((i = 1; i <= $2; i++)); do
     local stamp
@@ -325,36 +325,46 @@ run_in "$R" "BACKUP_KEEP=2"
 [ "$RC" -eq 0 ] && [ "$(archives "$R")" = "2" ] && pass "no dump: the pruning run exits 0 and leaves 2 archives" || fail "no dump: exit $RC, $(archives "$R") archives: $OUT"
 [ "$(cat "$R/backups/.applied-keep" 2>/dev/null)" = "2" ] && pass "no dump: the applied count is recorded" || fail "no dump: no applied 2 recorded"
 
+R="$(mkrepo oldprefix 5)"
+printf 'old\n' > "$R/backups/marveen-20200101-000000.dump"
+printf 'dump\n' > "$R/backups/fleet-20200102-000000.dump"
+printf 'dump\n' > "$R/backups/fleet-20200103-000000.dump"
+run_in "$R" "BACKUP_KEEP=1"
+pend_age 1
+run_in "$R" "BACKUP_KEEP=1"
+[ -f "$R/backups/marveen-20200101-000000.dump" ] && pass "old prefix: a marveen- dump is never pruned (it is not an own dump)" || fail "old prefix: the old-prefix dump was pruned"
+[ "$(ls "$R"/backups/fleet-[0-9]*.dump | wc -l | tr -d ' ')" = "1" ] && pass "old prefix: the fleet- dumps are pruned to keep 1, the old one is not counted" || fail "old prefix: fleet dump count wrong: $(ls "$R/backups" | tr '\n' ' ')"
+
 R="$(mkrepo handdump 5)"
-printf 'hand\n' > "$R/backups/marveen-20200101-000000-manual.dump"
-printf 'dump\n' > "$R/backups/marveen-20200101-000000.dump"
-printf 'dump\n' > "$R/backups/marveen-20200102-000000.dump"
-printf 'dump\n' > "$R/backups/marveen-20200103-000000.dump"
+printf 'hand\n' > "$R/backups/fleet-20200101-000000-manual.dump"
+printf 'dump\n' > "$R/backups/fleet-20200101-000000.dump"
+printf 'dump\n' > "$R/backups/fleet-20200102-000000.dump"
+printf 'dump\n' > "$R/backups/fleet-20200103-000000.dump"
 run_in "$R" "BACKUP_KEEP=2"
 pend_age 2
 run_in "$R" "BACKUP_KEEP=2"
 [ "$RC" -eq 0 ] && pass "hand dump: the pruning run exits 0" || fail "hand dump: exit $RC: $OUT"
-[ -f "$R/backups/marveen-20200101-000000-manual.dump" ] && pass "hand dump: a dump with another name survives the prune" || fail "hand dump: pruned a hand-placed dump"
-[ ! -e "$R/backups/marveen-20200101-000000.dump" ] && pass "hand dump: the oldest own dump is pruned (own names only, keep 2)" || fail "hand dump: own dump 20200101 not pruned"
-[ ! -e "$R/backups/marveen-20200103-000000.dump" ] && [ ! -e "$R/backups/marveen-20200102-000000.dump" ] \
+[ -f "$R/backups/fleet-20200101-000000-manual.dump" ] && pass "hand dump: a dump with another name survives the prune" || fail "hand dump: pruned a hand-placed dump"
+[ ! -e "$R/backups/fleet-20200101-000000.dump" ] && pass "hand dump: the oldest own dump is pruned (own names only, keep 2)" || fail "hand dump: own dump 20200101 not pruned"
+[ ! -e "$R/backups/fleet-20200103-000000.dump" ] && [ ! -e "$R/backups/fleet-20200102-000000.dump" ] \
   && pass "hand dump: all three old own dumps are pruned (the two runs' own dumps are the newest by stamp)" \
   || fail "hand dump: old own dumps not all pruned: $(ls "$R/backups" | tr '\n' ' ')"
-[ "$(ls "$R"/backups/marveen-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].dump | wc -l | tr -d ' ')" = "2" ] && pass "hand dump: exactly 2 own dumps remain (keep 2)" || fail "hand dump: own dump count is not 2"
+[ "$(ls "$R"/backups/fleet-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].dump | wc -l | tr -d ' ')" = "2" ] && pass "hand dump: exactly 2 own dumps remain (keep 2)" || fail "hand dump: own dump count is not 2"
 
 echo "(i) the dumps are counted apart: with KEEP 3, three archives without a dump that are newer than three with one leave the three newest dumps"
 R="$(mkrepo countapart 6)"
 for n in 1 2 3; do
-  printf 'dump\n' > "$R/backups/marveen-2020010${n}-000000.dump"
-  printf 'x\n' > "$R/backups/marveen-2020010${n}-000000.dump.sha256"
+  printf 'dump\n' > "$R/backups/fleet-2020010${n}-000000.dump"
+  printf 'x\n' > "$R/backups/fleet-2020010${n}-000000.dump.sha256"
 done
 run_in "$R" "BACKUP_KEEP=3"   # held: the count is new (its dump is written, nothing pruned)
 pend_age 3
 run_in "$R" "BACKUP_KEEP=3"
 [ "$RC" -eq 0 ] && pass "countapart: the pruning run exits 0" || fail "countapart: exit $RC: $OUT"
-[ "$(ls "$R"/backups/marveen-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].dump | wc -l | tr -d ' ')" = "3" ] \
+[ "$(ls "$R"/backups/fleet-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].dump | wc -l | tr -d ' ')" = "3" ] \
   && pass "countapart: exactly 3 dumps remain" || fail "countapart: dump count: $(ls "$R/backups" | tr '\n' ' ')"
-[ -f "$R/backups/marveen-20200103-000000.dump" ] && [ ! -e "$R/backups/marveen-20200101-000000.dump" ] \
-  && [ ! -e "$R/backups/marveen-20200102-000000.dump" ] \
+[ -f "$R/backups/fleet-20200103-000000.dump" ] && [ ! -e "$R/backups/fleet-20200101-000000.dump" ] \
+  && [ ! -e "$R/backups/fleet-20200102-000000.dump" ] \
   && pass "countapart: the dumped archive 03 (one of the 3 newest dumps) stays, 01 and 02 go" \
   || fail "countapart: $(ls "$R/backups" | tr '\n' ' ')"
 

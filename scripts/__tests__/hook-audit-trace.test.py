@@ -261,8 +261,8 @@ class GateProcessCase(unittest.TestCase):
         """A PostgreSQL install for the gate process: the stub dashboard, agent-a and its token, a throw-away store (the spool)."""
         env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': root,
                'OUTGOING_COPY_GATE_RULES': os.path.join(root, 'store', 'rules.json'),
-               'MARVEEN_PG_CONFIGURED': '1', 'SECRET_MOUNT_DIR': self.empty, 'CLAUDECLAW_ENV_DIR': self.empty,
-               'DASHBOARD_BASE_URL': self.dash.url, 'MARVEEN_AGENT_TOKEN_FILE': self.token,
+               'FLEET_PG_CONFIGURED': '1', 'SECRET_MOUNT_DIR': self.empty, 'CLAUDECLAW_ENV_DIR': self.empty,
+               'DASHBOARD_BASE_URL': self.dash.url, 'FLEET_AGENT_TOKEN_FILE': self.token,
                'CLAUDE_CONFIG_DIR': agent_a_config(root), 'LEDGER_DB_PATH': os.path.join(store, 'claudeclaw.db')}
         env.update(extra or {})
         return env
@@ -423,7 +423,7 @@ class PosterCase(unittest.TestCase):
 
     def run_hook(self, script, event):
         env = dict(os.environ, WEB_PORT=str(self.dash.port), DASHBOARD_BASE_URL='http://127.0.0.1:%d' % self.dash.port)
-        for k in ('MAIN_AGENT_ID', 'MARVEEN_AGENT_TOKEN_FILE', 'AUTH_ADMIN_GATE_NO_AUDIT'):
+        for k in ('MAIN_AGENT_ID', 'FLEET_AGENT_TOKEN_FILE', 'AUTH_ADMIN_GATE_NO_AUDIT'):
             env.pop(k, None)
         p = subprocess.run([sys.executable, os.path.join(self.root, 'scripts', 'hooks', script)],
                            input=json.dumps(dict(event, cwd=self.cwd)), env=env, cwd=self.cwd,
@@ -591,7 +591,7 @@ class BridgeCase(unittest.TestCase):
 
     def run_hook(self, script, args, event):
         env = dict(os.environ, WEB_PORT=str(self.dash.port), DASHBOARD_BASE_URL='http://127.0.0.1:%d' % self.dash.port)
-        for k in ('MAIN_AGENT_ID', 'MARVEEN_AGENT_TOKEN_FILE'):
+        for k in ('MAIN_AGENT_ID', 'FLEET_AGENT_TOKEN_FILE'):
             env.pop(k, None)
         subprocess.run([sys.executable, os.path.join(self.root, 'scripts', 'hooks', script)] + args,
                        input=json.dumps(dict(event, cwd=self.cwd)), env=env, cwd=self.cwd,

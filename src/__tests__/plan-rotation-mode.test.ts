@@ -529,7 +529,7 @@ describe('a confirmed act is read whatever the request context of the reader', (
   })
 })
 
-describe('an isolated instance (MARVEEN_STORE_DIR) applies observe whatever is stored', () => {
+describe('an isolated instance (FLEET_STORE_DIR) applies observe whatever is stored', () => {
   // A verify copy of the live data can carry a confirmed act (source db + matching journal row), while the tmux
   // session name of the main agent is the same on the whole machine: act there would restart the REAL session.
   it('a confirmed act reads as observe, and the reason names the instance', async () => {

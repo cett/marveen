@@ -5,7 +5,7 @@
 //   1. socket (always): the socket path of its TMUX variable is the socket of OUR tmux server;
 //   2. home: its <PROVIDER>_STATE_DIR is exactly a channel state dir of this install (no prefix or substring match).
 //      A process that HAS a state dir is judged by it alone. Only one with none at all (the main channels session, which
-//      is launched without it) may be ours by MARVEEN_INSTALL_ROOT, the marker every main launch path sets. Children
+//      is launched without it) may be ours by FLEET_INSTALL_ROOT, the marker every main launch path sets. Children
 //      inherit the marker, which is why it never outranks the socket or a state dir.
 // Anything that cannot be established (environment not readable, a variable missing or ambiguous, the socket query
 // failed) is "unknown", and a reaper treats unknown like foreign: no signal is sent. A leftover that stays alive costs
@@ -24,7 +24,7 @@ import { basename, dirname, join, sep } from 'node:path'
 export const STATE_DIR_PROVIDERS = ['telegram', 'slack', 'discord', 'googlechat', 'teams', 'whatsapp'] as const
 
 /** The marker of the main agent's launch paths: the real path of the install it belongs to. */
-export const INSTALL_ROOT_ENV = 'MARVEEN_INSTALL_ROOT'
+export const INSTALL_ROOT_ENV = 'FLEET_INSTALL_ROOT'
 
 export function stateDirVar(provider: string): string {
   return `${provider.toUpperCase()}_STATE_DIR`

@@ -95,7 +95,8 @@ describe('PAIRAPPROVE1: the wizard resolves the real agent id before asking', ()
 
   it('leaves the mainAgentId fallback alone (other call sites depend on it)', () => {
     // Fork: mainAgentId() is defined in web/modules/util.js
-    expect(UTIL).toMatch(/window\._mainAgent\?\.agentId \|\| 'marveen'/)
+    // The stock default is the app's main agent id, fleetward (the same fallback as MAIN_AGENT_ID in src/config.ts).
+    expect(UTIL).toMatch(/window\._mainAgent\?\.agentId \|\| 'fleetward'/)
   })
 
   it('keeps the expiry filter, which is correct (the plugin writes ms)', () => {

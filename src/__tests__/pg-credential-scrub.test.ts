@@ -31,10 +31,10 @@ beforeEach(() => {
   mkdirSync(secretDir)
   vi.stubEnv('CLAUDECLAW_ENV_DIR', envDir)
   vi.stubEnv('SECRET_MOUNT_DIR', secretDir)
-  vi.stubEnv('MARVEEN_PG_URL', '')
-  vi.stubEnv('MARVEEN_PG_MIGRATE_URL', '')
+  vi.stubEnv('FLEET_PG_URL', '')
+  vi.stubEnv('FLEET_PG_MIGRATE_URL', '')
   // the marker is set by the capture: stubbed so the teardown restores the environment of the worker
-  vi.stubEnv('MARVEEN_PG_CONFIGURED', '')
+  vi.stubEnv('FLEET_PG_CONFIGURED', '')
 })
 
 afterEach(() => {
@@ -43,22 +43,22 @@ afterEach(() => {
 })
 
 const writeEnvFile = (lines: string) => writeFileSync(join(envDir, '.env'), `${lines}\n`)
-const writeSecret = (value: string) => writeFileSync(join(secretDir, 'MARVEEN_PG_URL'), value)
+const writeSecret = (value: string) => writeFileSync(join(secretDir, 'FLEET_PG_URL'), value)
 
 describe('capturePgCredentials', () => {
   it('removes both keys from process.env and the resolvers still return their values', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
-    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', URL_MIGRATE)
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
+    vi.stubEnv('FLEET_PG_MIGRATE_URL', URL_MIGRATE)
     const url = await load()
     url.capturePgCredentials()
-    expect(process.env.MARVEEN_PG_URL).toBeUndefined()
-    expect(process.env.MARVEEN_PG_MIGRATE_URL).toBeUndefined()
+    expect(process.env.FLEET_PG_URL).toBeUndefined()
+    expect(process.env.FLEET_PG_MIGRATE_URL).toBeUndefined()
     expect(url.resolvePgUrl()).toBe(URL_ENV)
     expect(url.resolvePgMigrateUrl()).toBe(URL_MIGRATE)
   })
 
   it('an env-only install is not turned into "no URL" by the scrub', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
     const url = await load()
     expect(url.resolvePgUrl()).toBe(URL_ENV)
     url.capturePgCredentials()
@@ -67,7 +67,7 @@ describe('capturePgCredentials', () => {
   })
 
   it('is idempotent: a second call keeps the captured values', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
     const url = await load()
     url.capturePgCredentials()
     url.capturePgCredentials()
@@ -75,20 +75,20 @@ describe('capturePgCredentials', () => {
   })
 
   it('an empty or whitespace-only value is not captured, but the key is still removed from process.env', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', '   ')
-    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', '')
-    writeEnvFile(`MARVEEN_PG_URL=${URL_FILE}`)
+    vi.stubEnv('FLEET_PG_URL', '   ')
+    vi.stubEnv('FLEET_PG_MIGRATE_URL', '')
+    writeEnvFile(`FLEET_PG_URL=${URL_FILE}`)
     const url = await load()
     url.capturePgCredentials()
-    expect(process.env.MARVEEN_PG_URL).toBeUndefined()
-    expect(process.env.MARVEEN_PG_MIGRATE_URL).toBeUndefined()
+    expect(process.env.FLEET_PG_URL).toBeUndefined()
+    expect(process.env.FLEET_PG_MIGRATE_URL).toBeUndefined()
     // the whitespace capture did not shadow the .env layer
     expect(url.resolvePgUrl()).toBe(URL_FILE)
     expect(url.resolvePgMigrateUrl()).toBeUndefined()
   })
 
   it('the secret mount still beats the captured value', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
     writeSecret(`${URL_MOUNT}\n`)
     const url = await load()
     url.capturePgCredentials()
@@ -96,15 +96,15 @@ describe('capturePgCredentials', () => {
   })
 
   it('the captured value beats the .env file of the install', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
-    writeEnvFile(`MARVEEN_PG_URL=${URL_FILE}`)
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
+    writeEnvFile(`FLEET_PG_URL=${URL_FILE}`)
     const url = await load()
     url.capturePgCredentials()
     expect(url.resolvePgUrl()).toBe(URL_ENV)
   })
 
   it('the migrate key is captured on its own, not read from the serving key', async () => {
-    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', URL_MIGRATE)
+    vi.stubEnv('FLEET_PG_MIGRATE_URL', URL_MIGRATE)
     const url = await load()
     url.capturePgCredentials()
     expect(url.resolvePgMigrateUrl()).toBe(URL_MIGRATE)
@@ -112,7 +112,7 @@ describe('capturePgCredentials', () => {
   })
 
   it('a test reset forgets the capture, so the next resolve reads process.env again', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
     const url = await load()
     url.capturePgCredentials()
     url.resetPgCredentialCaptureForTests()
@@ -131,32 +131,32 @@ const childEnvKeys = (env?: NodeJS.ProcessEnv): string[] =>
 
 describe('a child process does not inherit the URLs', () => {
   it('control: without the capture, a child sees the key (so the cells below are not vacuous)', () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
-    expect(childEnvKeys()).toContain('MARVEEN_PG_URL')
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
+    expect(childEnvKeys()).toContain('FLEET_PG_URL')
   })
 
   it('a spawn with the default environment sees neither key, and the resolver still returns the URL', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
-    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', URL_MIGRATE)
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
+    vi.stubEnv('FLEET_PG_MIGRATE_URL', URL_MIGRATE)
     const url = await load()
     url.capturePgCredentials()
     const keys = childEnvKeys()
     expect(keys).toContain('PATH')
-    expect(keys).not.toContain('MARVEEN_PG_URL')
-    expect(keys).not.toContain('MARVEEN_PG_MIGRATE_URL')
+    expect(keys).not.toContain('FLEET_PG_URL')
+    expect(keys).not.toContain('FLEET_PG_MIGRATE_URL')
     expect(url.resolvePgUrl()).toBe(URL_ENV)
     expect(url.resolvePgMigrateUrl()).toBe(URL_MIGRATE)
   })
 
   it('a spawn with an explicit copy of process.env (the agent-side pattern) sees neither key', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
-    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', URL_MIGRATE)
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
+    vi.stubEnv('FLEET_PG_MIGRATE_URL', URL_MIGRATE)
     const url = await load()
     url.capturePgCredentials()
     const keys = childEnvKeys({ ...process.env, EXTRA_FLAG: '1' })
     expect(keys).toContain('EXTRA_FLAG')
-    expect(keys).not.toContain('MARVEEN_PG_URL')
-    expect(keys).not.toContain('MARVEEN_PG_MIGRATE_URL')
+    expect(keys).not.toContain('FLEET_PG_URL')
+    expect(keys).not.toContain('FLEET_PG_MIGRATE_URL')
   })
 
   it('the tmux wrapper the agent launch uses (runTmux) runs tmux with neither key in its environment', async () => {
@@ -166,8 +166,8 @@ describe('a child process does not inherit the URLs', () => {
     chmodSync(fakeTmux, 0o755)
     vi.stubEnv('TMUX_BIN', fakeTmux)
     vi.stubEnv('STUB_OUT', seenEnv)
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
-    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', URL_MIGRATE)
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
+    vi.stubEnv('FLEET_PG_MIGRATE_URL', URL_MIGRATE)
     const url = await load()
     url.capturePgCredentials()
     // config.ts refuses a PostgreSQL URL without a snapshot; the wrapper module loads config.ts, so set the same empty one
@@ -178,29 +178,29 @@ describe('a child process does not inherit the URLs', () => {
       .split('\n')
       .map((line) => line.split('=')[0])
     expect(names).toContain('STUB_OUT')
-    expect(names).not.toContain('MARVEEN_PG_URL')
-    expect(names).not.toContain('MARVEEN_PG_MIGRATE_URL')
+    expect(names).not.toContain('FLEET_PG_URL')
+    expect(names).not.toContain('FLEET_PG_MIGRATE_URL')
   })
 })
 
 describe('the marker for the SQLite entry guard', () => {
   it('the capture sets the non-secret marker when a serving URL was captured', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', URL_ENV)
+    vi.stubEnv('FLEET_PG_URL', URL_ENV)
     const url = await load()
     url.capturePgCredentials()
-    expect(process.env.MARVEEN_PG_CONFIGURED).toBe('1')
+    expect(process.env.FLEET_PG_CONFIGURED).toBe('1')
   })
 
   it('the capture does not set the marker when no serving URL was captured', async () => {
     const url = await load()
     url.capturePgCredentials()
-    expect(process.env.MARVEEN_PG_CONFIGURED).toBeFalsy()
+    expect(process.env.FLEET_PG_CONFIGURED).toBeFalsy()
   })
 
   it('a child-like process with the marker and no readable URL refuses the SQLite entry, and says where the URL goes', async () => {
-    vi.stubEnv('MARVEEN_PG_CONFIGURED', '1')
+    vi.stubEnv('FLEET_PG_CONFIGURED', '1')
     const url = await load()
-    expect(() => url.assertSqliteEntryAllowed('scheduled-task')).toThrow(/cannot read MARVEEN_PG_URL/)
+    expect(() => url.assertSqliteEntryAllowed('scheduled-task')).toThrow(/cannot read FLEET_PG_URL/)
     expect(() => url.assertSqliteEntryAllowed('scheduled-task')).toThrow(/0600 \.env file/)
   })
 
@@ -210,9 +210,9 @@ describe('the marker for the SQLite entry guard', () => {
   })
 
   it('the marker with a URL in the .env file: the standard refusal', async () => {
-    writeEnvFile(`MARVEEN_PG_URL=${URL_FILE}`)
-    vi.stubEnv('MARVEEN_PG_CONFIGURED', '1')
+    writeEnvFile(`FLEET_PG_URL=${URL_FILE}`)
+    vi.stubEnv('FLEET_PG_CONFIGURED', '1')
     const url = await load()
-    expect(() => url.assertSqliteEntryAllowed('scheduled-task')).toThrow(/MARVEEN_PG_URL is set/)
+    expect(() => url.assertSqliteEntryAllowed('scheduled-task')).toThrow(/FLEET_PG_URL is set/)
   })
 })

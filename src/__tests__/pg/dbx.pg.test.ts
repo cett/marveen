@@ -1,4 +1,4 @@
-// The PostgreSQL adapter (src/db/pg/dbx.ts) against a real server (MARVEEN_PG_TEST_URL, `npm run test:pg`). The control
+// The PostgreSQL adapter (src/db/pg/dbx.ts) against a real server (FLEET_PG_TEST_URL, `npm run test:pg`). The control
 // flow (which statement on which connection, when a connection is released) is pinned without a server in
 // src/__tests__/pg-dbx-flow.test.ts; here is what the SERVER does with it: savepoints, the lifetime of the tenant
 // settings, row locks, timeouts. Every pool here is built WITHOUT the int8 parser: the adapter must not depend on it.

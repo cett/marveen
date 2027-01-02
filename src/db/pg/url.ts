@@ -1,11 +1,11 @@
 // Where the production PostgreSQL connection URL comes from (phase 3, step 6c-1).
 //
-// `MARVEEN_PG_URL` is the single switch of the backend: present = PostgreSQL. Absent = the install entry points REFUSE (this
+// `FLEET_PG_URL` is the single switch of the backend: present = PostgreSQL. Absent = the install entry points REFUSE (this
 // build is PostgreSQL-only, see assertPgOnlyEntry below). This build has no SQLite engine: the only SQLite left here is the
 // file name of an old install, which the refusal reports and never opens.
 // It is read BEFORE config.ts needs it and never from `system_config` (a database setting cannot name the database
 // that holds it). Precedence, the same shape as config.ts's cfg() without its database layer, FIRST NON-EMPTY wins:
-//   1. the secret mount (/run/secrets/MARVEEN_PG_URL), so the password stays out of .env,
+//   1. the secret mount (/run/secrets/FLEET_PG_URL), so the password stays out of .env,
 //   2. process.env (moved out of it at process start by capturePgCredentials(), so children never inherit the URL),
 //   3. the .env file of the install.
 // An empty or whitespace-only value counts as absent and falls through to the next layer (as cfg() does): a half-edited
@@ -22,17 +22,17 @@ import { readSecretLayer } from '../../secret-resolver.js'
 /** The PostgreSQL install marker's file name (store/.pg-installed, P-E). Kept here, not imported, so this module stays a leaf. */
 const PG_INSTALL_MARKER = '.pg-installed'
 
-export const PG_URL_KEY = 'MARVEEN_PG_URL'
+export const PG_URL_KEY = 'FLEET_PG_URL'
 
 /**
  * The second URL of the boot split: the connection the schema step migrates with (the owner of the objects), used for
  * that one step and then ended. The serving pool is never built from it. Resolved through the same three layers as
- * `MARVEEN_PG_URL`; absent = the boot only checks that the schema is current and never changes it.
+ * `FLEET_PG_URL`; absent = the boot only checks that the schema is current and never changes it.
  */
-export const PG_MIGRATE_URL_KEY = 'MARVEEN_PG_MIGRATE_URL'
+export const PG_MIGRATE_URL_KEY = 'FLEET_PG_MIGRATE_URL'
 
 /** Set to '1' at process start when a serving URL was captured: a non-secret marker for the children (see capturePgCredentials). */
-export const PG_CONFIGURED_KEY = 'MARVEEN_PG_CONFIGURED'
+export const PG_CONFIGURED_KEY = 'FLEET_PG_CONFIGURED'
 
 /**
  * The values of the two keys, taken out of `process.env` by `capturePgCredentials()`. A process that spawns children
@@ -244,7 +244,7 @@ export function assertPgOnlyEntry(entry: string): void {
 
 /**
  * The same rule for the operator CLIs and scripts (agent-tokens, dashboard-user, regen-skills, ...), with
- * ONE exemption: a store the caller named itself (`MARVEEN_STORE_DIR` set to a directory that is NOT the install's store, by
+ * ONE exemption: a store the caller named itself (`FLEET_STORE_DIR` set to a directory that is NOT the install's store, by
  * device and inode) is a throw-away or isolated store. The exemption opens no database: with no URL the CLI then stops
  * with its own no-database error. The install's own store is never exempt, whether the variable is unset or points at it.
  */
@@ -253,12 +253,12 @@ export function assertPgOnlyCliEntry(entry: string): void {
 }
 
 /**
- * `MARVEEN_STORE_DIR` names a store of the caller's own: set, and NOT the install's store. Compared by realpath, so setting the
+ * `FLEET_STORE_DIR` names a store of the caller's own: set, and NOT the install's store. Compared by realpath, so setting the
  * variable to `<install>/store` (or a symlink to it) is no way round the rule: it is the install's store whatever it is called.
  * A path that cannot be resolved (it does not exist yet) is compared as given, made absolute.
  */
 function namesOwnStore(): boolean {
-  const named = process.env['MARVEEN_STORE_DIR']
+  const named = process.env['FLEET_STORE_DIR']
   if (named === undefined || named === '') return false
   const installStore = join(PROJECT_ROOT, 'store')
   // Same directory = same device and inode. A path comparison is not enough: on a case-insensitive file system

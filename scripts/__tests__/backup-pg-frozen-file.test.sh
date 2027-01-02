@@ -56,9 +56,9 @@ run_backup() {
   local envs=(PATH="$ROOT/bin:$PATH" HOME="$r/home" BACKUP_SECURITY_BIN=/usr/bin/false SECRET_MOUNT_DIR="$ROOT/nomount" SHIM_LOG="$SHIM_LOG")
   rm -f "$r/.env"
   case "$layer" in
-    env) envs+=(MARVEEN_PG_URL="$URL") ;;
-    file) printf 'MARVEEN_PG_URL=%s\n' "$URL" > "$r/.env" ;;
-    marker) envs+=(MARVEEN_PG_CONFIGURED=1) ;;
+    env) envs+=(FLEET_PG_URL="$URL") ;;
+    file) printf 'FLEET_PG_URL=%s\n' "$URL" > "$r/.env" ;;
+    marker) envs+=(FLEET_PG_CONFIGURED=1) ;;
   esac
   (cd "$r" && env -i "${envs[@]}" bash scripts/backup.sh 2>&1)
 }

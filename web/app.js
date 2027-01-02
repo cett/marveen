@@ -67,12 +67,12 @@ function closeModal(overlay) {
 // (or arrives with a legacy ?token=XXX link) keeps working the same way.
 
 // The main (channels) agent's real id. The backend /api/v1/main-agent route returns
-// the configured MAIN_AGENT_ID (NOT the literal "marveen") in window._mainAgent;
+// the configured MAIN_AGENT_ID (NOT the literal "fleetward") in window._mainAgent;
 // use this everywhere an agent id is sent to /api/agents/... or compared to a
-// fleet name, so the dashboard works on non-"marveen" installs. Falls back to
-// "marveen" only before /api/v1/main-agent has resolved (or on a legacy backend).
+// fleet name, so the dashboard works on non-"fleetward" installs. Falls back to
+// "fleetward" only before /api/v1/main-agent has resolved (or on a legacy backend).
 function mainAgentId() {
-  return window._mainAgent?.agentId || 'marveen'
+  return window._mainAgent?.agentId || 'fleetward'
 }
 
 (() => {
@@ -558,7 +558,7 @@ async function initSidebarBrand() {
       window._brandTokens = {
         brand: brand || baked,
         bot: m.name || brand || baked,
-        agentId: m.agentId || 'marveen',
+        agentId: m.agentId || 'fleetward',
       }
       renderStaticI18n()
       if (brand) {

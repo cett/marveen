@@ -13,7 +13,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # Allow override so the script works from a worktree (where agents/ is absent).
-REPO_DIR="${MARVEEN_REPO:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+REPO_DIR="${FLEET_REPO:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 HOOK_SRC="$REPO_DIR/scripts/hooks/skill-sql-sync-hook.py"
 HOOK_CMD="bash -c '[ -f $HOOK_SRC ] && exec python3 $HOOK_SRC; exit 0'"
 

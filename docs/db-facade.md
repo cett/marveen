@@ -506,7 +506,7 @@ that the next deploy moves the rows again, and is valid only while 14 is the hig
 
 ## PostgreSQL test harness
 
-Two kinds of test need a PostgreSQL server. `MARVEEN_PG_TEST_URL` is the admin URL of a throwaway one (the CI jobs
+Two kinds of test need a PostgreSQL server. `FLEET_PG_TEST_URL` is the admin URL of a throwaway one (the CI jobs
 use a PostgreSQL 16 service container with pgvector).
 
 | Files | Command | Without a server |
@@ -551,7 +551,7 @@ must report. The SQLite migration chain it used to be compared with was removed.
 ## The PostgreSQL adapter
 
 `createPgDbx(pool)` in `src/db/pg/` implements the same `Dbx` on a `pg` Pool. The production boot reaches it on a PostgreSQL
-install: `bootProcessDatabase` (`src/process-db-boot.ts`, via `initDatabaseAsync` to `bootPgBackend` in `src/db/pg-boot.ts`) switches `dbx` to the adapter when `MARVEEN_PG_URL` is set, and, without it, leaves
+install: `bootProcessDatabase` (`src/process-db-boot.ts`, via `initDatabaseAsync` to `bootPgBackend` in `src/db/pg-boot.ts`) switches `dbx` to the adapter when `FLEET_PG_URL` is set, and, without it, leaves
 `dbx` unbooted. The table compares the retired SQLite facade with the adapter:
 
 | | Retired SQLite facade | PostgreSQL adapter |
@@ -614,7 +614,7 @@ pgvector are later steps (the test database of `useTestDb` is described below).
 ## The test database of `useTestDb`
 
 `useTestDb()` (`src/__tests__/helpers/with-test-db.ts`) is the one entry point of a test that needs the database. It
-always runs on PostgreSQL and needs `MARVEEN_PG_TEST_URL`; the `MARVEEN_TEST_DB` switch is gone. `testDbMode()` still
+always runs on PostgreSQL and needs `FLEET_PG_TEST_URL`; the `FLEET_TEST_DB` switch is gone. `testDbMode()` still
 exists and returns `'pg'`, for the callers that have not been cleaned up yet.
 
 **One database per test.** Before each test a database is cloned from the baseline template (`pg-test-db.ts`), `dbx` is
@@ -658,7 +658,7 @@ the same class as overlapping writers; cross-process invalidation belongs to the
 
 There is no hand-kept list. `src/__tests__/helpers/use-test-db-files.ts` derives from the tree every test file that
 imports the helper and calls `useTestDb(`; `vitest.pg-app-role.config.ts` runs exactly those, with
-`MARVEEN_TEST_PG_ROLE=app`. An empty list is an error, so a broken marker cannot give a green run of nothing. In CI the
+`FLEET_TEST_PG_ROLE=app`. An empty list is an error, so a broken marker cannot give a green run of nothing. In CI the
 `pg-suite` job runs it in two shards next to the `*.pg.test.ts` files, and `ci-pg-client-tools.test.ts` asks for every
 shard.
 

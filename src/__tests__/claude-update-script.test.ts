@@ -68,7 +68,7 @@ function run(extraEnv: Record<string, string> = {}, args: string[] = []) {
     env: {
       ...process.env,
       HOME: tmp,
-      MARVEEN_STORE_DIR: storeDir,
+      FLEET_STORE_DIR: storeDir,
       CLAUDE_UPDATE_CLAUDE_BIN: join(binDir, 'claude'),
       CLAUDE_UPDATE_NPM: join(binDir, 'npm'),
       CLAUDE_UPDATE_AVXLESS: '0',

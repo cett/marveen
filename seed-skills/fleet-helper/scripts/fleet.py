@@ -14,7 +14,7 @@ Config (no hardcoded paths or secrets):
   CLAW_DIR  - project root (the dir containing `store/`). If unset, the project
               root is auto-detected by walking up from the current directory
               until a `store/` next to `scripts/agent-api.sh` is found.
-  CLAW_BASE - dashboard base url (default http://localhost:<port>; the port is MARVEEN_WEB_PORT,
+  CLAW_BASE - dashboard base url (default http://localhost:<port>; the port is FLEET_WEB_PORT,
               WEB_PORT, WEB_PORT in the install's .env, then 3420).
 """
 import importlib.util
@@ -44,9 +44,9 @@ def project_dir():
 
 
 def _web_port():
-    """Dashboard port: MARVEEN_WEB_PORT, WEB_PORT, WEB_PORT in the install's .env (parsed, never
+    """Dashboard port: FLEET_WEB_PORT, WEB_PORT, WEB_PORT in the install's .env (parsed, never
     sourced), then 3420 (the same chain as scripts/agent-api.sh)."""
-    port = os.environ.get("MARVEEN_WEB_PORT") or os.environ.get("WEB_PORT")
+    port = os.environ.get("FLEET_WEB_PORT") or os.environ.get("WEB_PORT")
     if not port:
         try:
             with open(os.path.join(project_dir(), ".env"), encoding="utf-8") as f:

@@ -25,7 +25,7 @@ const TMUX = resolveFromPath('tmux')
 export const KEEPALIVE_FILE = join(STORE_DIR, '.channel-keepalive')
 export const KEEPALIVE_STALE_MS = 18 * 60 * 1000
 // After any main-session respawn the plugin needs time to come up; never call
-// the native "down" inside this window (matches MARVEEN_POST_RESPAWN_GRACE_MS).
+// the native "down" inside this window (matches FLEET_POST_RESPAWN_GRACE_MS).
 export const STARTUP_GRACE_MS = 360_000
 export const RESPAWN_STAMP_FILE = join(STORE_DIR, '.channel-last-respawn')
 

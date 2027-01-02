@@ -1,4 +1,4 @@
-// The advisory lock and the row lock fragments on a real PostgreSQL server (MARVEEN_PG_TEST_URL, `npm run test:pg`).
+// The advisory lock and the row lock fragments on a real PostgreSQL server (FLEET_PG_TEST_URL, `npm run test:pg`).
 // The text is pinned without a server in src/__tests__/dialect-lock.test.ts; here is what the server does with it:
 // the second transaction on the same advisory key waits until the first one ends, another key does not wait, and
 // FOR UPDATE makes a second transaction wait on the row. The waits are the interleave helper's (no timing).

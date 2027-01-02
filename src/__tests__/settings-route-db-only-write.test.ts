@@ -24,7 +24,7 @@ vi.mock('../env.js', async (importOriginal) => ({
 }))
 
 // Per-file STORE_DIR isolation (test-stability follow-up). STORE_DIR is a module-level const in paths.ts, resolved
-// once from MARVEEN_STORE_DIR at import time. The directory is set BEFORE the static imports above (vi.hoisted), so the
+// once from FLEET_STORE_DIR at import time. The directory is set BEFORE the static imports above (vi.hoisted), so the
 // routes and the store see a private temp directory, never the real store/ shared with other test files. The static
 // imports matter on PostgreSQL: a vi.resetModules() re-import would give the routes a facade that no useTestDb backend
 // reaches.
@@ -33,12 +33,12 @@ const storeDir = await vi.hoisted(async () => {
   const { join: j } = await import('node:path')
   const { tmpdir } = await import('node:os')
   const dir = mkdtempSync(j(tmpdir(), 'settings-route-test-'))
-  process.env['MARVEEN_STORE_DIR'] = dir
+  process.env['FLEET_STORE_DIR'] = dir
   return dir
 })
 
 afterAll(() => {
-  delete process.env['MARVEEN_STORE_DIR']
+  delete process.env['FLEET_STORE_DIR']
   rmSync(storeDir, { recursive: true, force: true })
 })
 

@@ -3,12 +3,12 @@
 The same layers as scripts/pg-configured.sh (the shell reference: the four configuration layers, then the store marker as the
 fifth, in either place) and, for the URL, src/db/pg/url.ts +
 src/env.ts readEnvFile (the app). TRUE when ANY layer says PostgreSQL:
-  1. the secret mount file ${SECRET_MOUNT_DIR:-/run/secrets}/MARVEEN_PG_URL, non-blank after trimming;
-  2. the environment variable MARVEEN_PG_URL, non-blank;
-  3. the MARVEEN_PG_URL line of the install's .env (CLAUDECLAW_ENV_DIR overrides the directory), parsed the way
+  1. the secret mount file ${SECRET_MOUNT_DIR:-/run/secrets}/FLEET_PG_URL, non-blank after trimming;
+  2. the environment variable FLEET_PG_URL, non-blank;
+  3. the FLEET_PG_URL line of the install's .env (CLAUDECLAW_ENV_DIR overrides the directory), parsed the way
      readEnvFile parses it: each line trimmed, comments and lines without '=' skipped, key and value split at the
      FIRST '=' and both trimmed, ONE pair of outer quotes removed, the LAST assignment of the key wins;
-  4. the marker MARVEEN_PG_CONFIGURED=1 (the app sets it at start, so a child that cannot read the URL still
+  4. the marker FLEET_PG_CONFIGURED=1 (the app sets it at start, so a child that cannot read the URL still
      knows). A .env that cannot be read plus the marker is TRUE: doubt means PostgreSQL, because a false "not
      PostgreSQL" answer would open the throw-away-store exemption of the login gate and leave the gate audit silent.
 
@@ -19,8 +19,8 @@ The URL is never returned, logged or stored: only a boolean leaves this module. 
 """
 import os
 
-PG_URL_KEY = "MARVEEN_PG_URL"
-PG_CONFIGURED_KEY = "MARVEEN_PG_CONFIGURED"
+PG_URL_KEY = "FLEET_PG_URL"
+PG_CONFIGURED_KEY = "FLEET_PG_CONFIGURED"
 
 
 def _install_root():
@@ -47,7 +47,7 @@ def _strip_one_quote_pair(value):
 
 
 def _dotenv_value(text):
-    """The value of MARVEEN_PG_URL in a .env text (the last assignment wins), or '' when there is none."""
+    """The value of FLEET_PG_URL in a .env text (the last assignment wins), or '' when there is none."""
     found = ""
     for raw in text.split("\n"):
         line = raw.strip()
@@ -85,11 +85,11 @@ def _marker_present(path):
 
 
 def store_marker_paths(install_root=None):
-    """The places the store marker is looked for (P-E, decision 4): <install>/store, and $MARVEEN_STORE_DIR/ when that
+    """The places the store marker is looked for (P-E, decision 4): <install>/store, and $FLEET_STORE_DIR/ when that
     variable is set. EITHER place counts, which only tightens: a process that exports the variable cannot hide the live
     install's marker, and a relocated store (a deployment that sets the variable) does not silently miss the layer."""
     paths = [store_marker_path(install_root)]
-    env_store = (os.environ.get("MARVEEN_STORE_DIR") or "").strip()
+    env_store = (os.environ.get("FLEET_STORE_DIR") or "").strip()
     if env_store:
         paths.append(os.path.join(env_store, STORE_MARKER))
     return paths

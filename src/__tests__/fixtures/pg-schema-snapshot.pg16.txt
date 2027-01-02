@@ -110,7 +110,7 @@ column artifacts.agent_id type=text notnull=yes identity=- generated=- default=-
 column artifacts.cloud_url type=text notnull=no identity=- generated=- default=-
 column artifacts.content type=bytea notnull=yes identity=- generated=- default=-
 column artifacts.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
-column artifacts.fts type=tsvector notnull=no identity=- generated=s default=((((setweight(to_tsvector('marveen_fts'::regconfig, fts_norm(title)), 'A'::"char") || '''~'':1'::tsvector) || setweight(to_tsvector('marveen_fts'::regconfig, fts_norm(meta)), 'B'::"char")) || '''~'':1'::tsvector) || setweight(to_tsvector('marveen_fts'::regconfig, fts_norm( CASE WHEN (kind = ANY (ARRAY['html'::text, 'markdown'::text, 'json'::text, 'text'::text])) THEN fts_bytes_text(content) ELSE ''::text END)), 'C'::"char"))
+column artifacts.fts type=tsvector notnull=no identity=- generated=s default=((((setweight(to_tsvector('fleet_fts'::regconfig, fts_norm(title)), 'A'::"char") || '''~'':1'::tsvector) || setweight(to_tsvector('fleet_fts'::regconfig, fts_norm(meta)), 'B'::"char")) || '''~'':1'::tsvector) || setweight(to_tsvector('fleet_fts'::regconfig, fts_norm( CASE WHEN (kind = ANY (ARRAY['html'::text, 'markdown'::text, 'json'::text, 'text'::text])) THEN fts_bytes_text(content) ELSE ''::text END)), 'C'::"char"))
 column artifacts.id type=text notnull=yes identity=- generated=- default=(gen_random_uuid())::text
 column artifacts.kind type=text notnull=yes identity=- generated=- default=-
 column artifacts.meta type=text notnull=yes identity=- generated=- default='{}'::text
@@ -310,7 +310,7 @@ column idea_box.effort type=bigint notnull=no identity=- generated=- default=-
 column idea_box.id type=text notnull=yes identity=- generated=- default=-
 column idea_box.impact type=bigint notnull=no identity=- generated=- default=-
 column idea_box.kanban_id type=text notnull=no identity=- generated=- default=-
-column idea_box.source type=text notnull=yes identity=- generated=- default='marveen'::text
+column idea_box.source type=text notnull=yes identity=- generated=- default=-
 column idea_box.status type=text notnull=yes identity=- generated=- default='new'::text
 column idea_box.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
 column idea_box.title type=text notnull=yes identity=- generated=- default=-
@@ -425,7 +425,7 @@ column labels.id type=text notnull=yes identity=- generated=- default=-
 column labels.name type=text notnull=yes identity=- generated=- default=-
 column labels.tenant_id type=text notnull=yes identity=- generated=- default='default'::text
 column memories.accessed_at type=bigint notnull=yes identity=- generated=- default=-
-column memories.agent_id type=text notnull=yes identity=- generated=- default='marveen'::text
+column memories.agent_id type=text notnull=yes identity=- generated=- default=-
 column memories.auto_generated type=smallint notnull=yes identity=- generated=- default=0
 column memories.category type=text notnull=yes identity=- generated=- default='warm'::text
 column memories.chat_id type=text notnull=yes identity=- generated=- default=-
@@ -433,7 +433,7 @@ column memories.content type=text notnull=yes identity=- generated=- default=-
 column memories.created_at type=bigint notnull=yes identity=- generated=- default=-
 column memories.embedding type=text notnull=no identity=- generated=- default=-
 column memories.embedding_blob type=bytea notnull=no identity=- generated=- default=-
-column memories.fts type=tsvector notnull=no identity=- generated=s default=(setweight(to_tsvector('marveen_fts'::regconfig, fts_norm(content)), 'A'::"char") || setweight(to_tsvector('marveen_fts'::regconfig, fts_norm(keywords)), 'B'::"char"))
+column memories.fts type=tsvector notnull=no identity=- generated=s default=(setweight(to_tsvector('fleet_fts'::regconfig, fts_norm(content)), 'A'::"char") || setweight(to_tsvector('fleet_fts'::regconfig, fts_norm(keywords)), 'B'::"char"))
 column memories.id type=bigint notnull=yes identity=d generated=- default=-
 column memories.keywords type=text notnull=no identity=- generated=- default=-
 column memories.salience type=double precision notnull=yes identity=- generated=- default=1.0
@@ -749,7 +749,7 @@ column workspace_docs.content_type type=text notnull=yes identity=- generated=- 
 column workspace_docs.created_at type=bigint notnull=yes identity=- generated=- default=(floor(EXTRACT(epoch FROM now())))::bigint
 column workspace_docs.doc_key type=text notnull=no identity=- generated=- default=-
 column workspace_docs.embedding_blob type=bytea notnull=no identity=- generated=- default=-
-column workspace_docs.fts type=tsvector notnull=no identity=- generated=s default=((setweight(to_tsvector('marveen_fts'::regconfig, fts_norm(title)), 'A'::"char") || '''~'':1'::tsvector) || setweight(to_tsvector('marveen_fts'::regconfig, fts_norm( CASE WHEN (content_type = 'binary'::text) THEN ''::text ELSE COALESCE(content, ''::text) END)), 'B'::"char"))
+column workspace_docs.fts type=tsvector notnull=no identity=- generated=s default=((setweight(to_tsvector('fleet_fts'::regconfig, fts_norm(title)), 'A'::"char") || '''~'':1'::tsvector) || setweight(to_tsvector('fleet_fts'::regconfig, fts_norm( CASE WHEN (content_type = 'binary'::text) THEN ''::text ELSE COALESCE(content, ''::text) END)), 'B'::"char"))
 column workspace_docs.id type=text notnull=yes identity=- generated=- default=-
 column workspace_docs.last_accessed_at type=bigint notnull=no identity=- generated=- default=-
 column workspace_docs.size_bytes type=bigint notnull=yes identity=- generated=- default=0
@@ -967,102 +967,102 @@ function app.role() kind=f secdef=no volatile=s leakproof=no config=- prosrc=sha
 function app.tenant() kind=f secdef=no volatile=s leakproof=no config=- prosrc=sha256:1f8fb48056b27cace7cb682e12b2acea78d8df5889c221209f6de971a2c6643d
 function app.user_id() kind=f secdef=no volatile=s leakproof=no config=- prosrc=sha256:bcf4febd3c7a31786cfc0c99c2d19a44da3888d85d407d79ec049ca25e650975
 function public.approvals_decision_guard() kind=f secdef=no volatile=v leakproof=no config=search_path=pg_catalog, pg_temp prosrc=sha256:ea9a687e88e932fc292d1d6d45ac8609bcfdf3c012429bb852828c10d08b58d5
+function public.fleet_agent_messages_delivered_needs_ts() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:471bad13c83208e7df7230e87b05af3032180b7c88c777bc92fa2decf23e990b
+function public.fleet_artifacts_updated_at() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:061693af3d185f884d705f9acb1a5065aa79afc51851893fd91e734092bbcc40
+function public.fleet_homoglyph_kanban_cards_ai() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:72b6128fae275973d3a544b2d4c682a56aef77d085738590b33b74d7418ad1f2
+function public.fleet_homoglyph_kanban_comments_ai() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:a438a2a5352aa2f2940077e547849e8b1cf96d3aa570844ee5fd9c99473dbf6a
+function public.fleet_kanban_cards_status_bumps_updated_at() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:f80a1da150cef5e763359664993bf8c4b6b2ad39d65025d40cd01b39ed905bc5
 function public.fts_bytes_text(b bytea) kind=f secdef=no volatile=i leakproof=no config=- prosrc=sha256:9e3e3b99f2f63cef75d0de47b46fc33614128906182cc9ad1d12918440bf1fcd
 function public.fts_norm(t text) kind=f secdef=no volatile=i leakproof=no config=- prosrc=sha256:4afa5406f265f708c571d86f4283db661c828473cdb5c658fd05ef9dc68fa04f
-function public.marveen_agent_messages_delivered_needs_ts() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:471bad13c83208e7df7230e87b05af3032180b7c88c777bc92fa2decf23e990b
-function public.marveen_artifacts_updated_at() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:061693af3d185f884d705f9acb1a5065aa79afc51851893fd91e734092bbcc40
-function public.marveen_homoglyph_kanban_cards_ai() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:72b6128fae275973d3a544b2d4c682a56aef77d085738590b33b74d7418ad1f2
-function public.marveen_homoglyph_kanban_comments_ai() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:a438a2a5352aa2f2940077e547849e8b1cf96d3aa570844ee5fd9c99473dbf6a
-function public.marveen_kanban_cards_status_bumps_updated_at() kind=f secdef=no volatile=v leakproof=no config=- prosrc=sha256:f80a1da150cef5e763359664993bf8c4b6b2ad39d65025d40cd01b39ed905bc5
 function public.unixepoch() kind=f secdef=no volatile=s leakproof=no config=- prosrc=sha256:35cbbabd2e5670975122818399a200586c312323b6c2683f8259b5837788dd9b
-grant agent_active_plans marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant agent_audit_log marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant agent_blackboard_tier marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant agent_inflight_turns marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant agent_messages marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant agent_settings marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant agent_state marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant agent_tenant_context marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant api_tokens marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant approval_events marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant approvals marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant artifact_embeddings marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant artifacts marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant auth_sessions marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant autonomy_categories marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant background_tasks marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant channel_allowed_chats marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant channel_credential_baseline marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant claude_plans_registry marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant config_change_log marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant conversation_log marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant cost_budgets marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant cost_line_items marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant cost_sources marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant daily_logs marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant dashboard_users marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant device_keys marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant egress_allowlist marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant fleet_blackboard marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant fleet_blackboard_history marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant gate_decision_counts marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant homoglyph_findings marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant hook_audit_log marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant idea_box marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant idea_comments marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant idea_status_log marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant import_audit_log marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant import_memories marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant import_sources marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant incoming_events marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant kanban_card_events marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant kanban_card_labels marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant kanban_cards marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant kanban_comments marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant labels marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant memories marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant memory_embeddings marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant memory_links marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant memory_versions marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant model_profile_map marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant otel_logs_export_state marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant otel_logs_hash_salt marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant otel_metrics_export_state marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant otel_spans marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant partner_senders marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant pending_channel_requests marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant pending_task_retries marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant poll_offset marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant rbac_shadow_log marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant restore_log marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant scheduled_tasks marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant schedules marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant schema_version marveen_app=SELECT
-grant sessions marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant skill_files marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant skill_revision_files marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant skill_revisions marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant skill_tenant_access marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant skill_usage marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant skills marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant span_reads marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant store_file_audit marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant system_config marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant task_runs marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant tenant_agent_availability marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant tenant_channel_bindings marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant tenants marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant token_usage marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant token_usage_cursors marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant token_usage_daily marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant token_usage_monthly marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant token_usage_shadow marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant vault_bindings marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant vault_secret_acl marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant vault_ssh_keys marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant vault_ssh_servers marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant workspace_doc_embeddings marveen_app=SELECT,INSERT,UPDATE,DELETE
-grant workspace_docs marveen_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_active_plans fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_audit_log fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_blackboard_tier fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_inflight_turns fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_messages fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_settings fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_state fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant agent_tenant_context fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant api_tokens fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant approval_events fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant approvals fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant artifact_embeddings fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant artifacts fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant auth_sessions fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant autonomy_categories fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant background_tasks fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant channel_allowed_chats fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant channel_credential_baseline fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant claude_plans_registry fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant config_change_log fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant conversation_log fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant cost_budgets fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant cost_line_items fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant cost_sources fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant daily_logs fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant dashboard_users fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant device_keys fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant egress_allowlist fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant fleet_blackboard fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant fleet_blackboard_history fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant gate_decision_counts fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant homoglyph_findings fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant hook_audit_log fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant idea_box fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant idea_comments fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant idea_status_log fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant import_audit_log fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant import_memories fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant import_sources fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant incoming_events fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant kanban_card_events fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant kanban_card_labels fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant kanban_cards fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant kanban_comments fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant labels fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant memories fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant memory_embeddings fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant memory_links fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant memory_versions fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant model_profile_map fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant otel_logs_export_state fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant otel_logs_hash_salt fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant otel_metrics_export_state fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant otel_spans fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant partner_senders fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant pending_channel_requests fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant pending_task_retries fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant poll_offset fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant rbac_shadow_log fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant restore_log fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant scheduled_tasks fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant schedules fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant schema_version fleet_app=SELECT
+grant sessions fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant skill_files fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant skill_revision_files fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant skill_revisions fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant skill_tenant_access fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant skill_usage fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant skills fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant span_reads fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant store_file_audit fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant system_config fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant task_runs fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant tenant_agent_availability fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant tenant_channel_bindings fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant tenants fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant token_usage fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant token_usage_cursors fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant token_usage_daily fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant token_usage_monthly fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant token_usage_shadow fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant vault_bindings fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant vault_secret_acl fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant vault_ssh_keys fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant vault_ssh_servers fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant workspace_doc_embeddings fleet_app=SELECT,INSERT,UPDATE,DELETE
+grant workspace_docs fleet_app=SELECT,INSERT,UPDATE,DELETE
 index agent_active_plans_pkey CREATE UNIQUE INDEX agent_active_plans_pkey ON public.agent_active_plans USING btree (agent_id)
 index agent_audit_log_pkey CREATE UNIQUE INDEX agent_audit_log_pkey ON public.agent_audit_log USING btree (id)
 index agent_blackboard_tier_pkey CREATE UNIQUE INDEX agent_blackboard_tier_pkey ON public.agent_blackboard_tier USING btree (agent_id)
@@ -1540,9 +1540,9 @@ relation vault_ssh_keys kind=r rls=on force=on
 relation vault_ssh_servers kind=r rls=on force=on
 relation workspace_doc_embeddings kind=r rls=on force=on
 relation workspace_docs kind=r rls=on force=on
-trigger agent_messages_delivered_needs_ts on agent_messages enabled=O CREATE TRIGGER agent_messages_delivered_needs_ts BEFORE UPDATE OF status ON public.agent_messages FOR EACH ROW EXECUTE FUNCTION marveen_agent_messages_delivered_needs_ts()
+trigger agent_messages_delivered_needs_ts on agent_messages enabled=O CREATE TRIGGER agent_messages_delivered_needs_ts BEFORE UPDATE OF status ON public.agent_messages FOR EACH ROW EXECUTE FUNCTION fleet_agent_messages_delivered_needs_ts()
 trigger approvals_decision_guard on approvals enabled=O CREATE TRIGGER approvals_decision_guard BEFORE UPDATE ON public.approvals FOR EACH ROW EXECUTE FUNCTION approvals_decision_guard()
-trigger artifacts_updated_at on artifacts enabled=O CREATE TRIGGER artifacts_updated_at BEFORE UPDATE ON public.artifacts FOR EACH ROW EXECUTE FUNCTION marveen_artifacts_updated_at()
-trigger homoglyph_kanban_cards_ai on kanban_cards enabled=O CREATE TRIGGER homoglyph_kanban_cards_ai AFTER INSERT ON public.kanban_cards FOR EACH ROW EXECUTE FUNCTION marveen_homoglyph_kanban_cards_ai()
-trigger homoglyph_kanban_comments_ai on kanban_comments enabled=O CREATE TRIGGER homoglyph_kanban_comments_ai AFTER INSERT ON public.kanban_comments FOR EACH ROW EXECUTE FUNCTION marveen_homoglyph_kanban_comments_ai()
-trigger kanban_cards_status_bumps_updated_at on kanban_cards enabled=O CREATE TRIGGER kanban_cards_status_bumps_updated_at BEFORE UPDATE OF status ON public.kanban_cards FOR EACH ROW EXECUTE FUNCTION marveen_kanban_cards_status_bumps_updated_at()
+trigger artifacts_updated_at on artifacts enabled=O CREATE TRIGGER artifacts_updated_at BEFORE UPDATE ON public.artifacts FOR EACH ROW EXECUTE FUNCTION fleet_artifacts_updated_at()
+trigger homoglyph_kanban_cards_ai on kanban_cards enabled=O CREATE TRIGGER homoglyph_kanban_cards_ai AFTER INSERT ON public.kanban_cards FOR EACH ROW EXECUTE FUNCTION fleet_homoglyph_kanban_cards_ai()
+trigger homoglyph_kanban_comments_ai on kanban_comments enabled=O CREATE TRIGGER homoglyph_kanban_comments_ai AFTER INSERT ON public.kanban_comments FOR EACH ROW EXECUTE FUNCTION fleet_homoglyph_kanban_comments_ai()
+trigger kanban_cards_status_bumps_updated_at on kanban_cards enabled=O CREATE TRIGGER kanban_cards_status_bumps_updated_at BEFORE UPDATE OF status ON public.kanban_cards FOR EACH ROW EXECUTE FUNCTION fleet_kanban_cards_status_bumps_updated_at()

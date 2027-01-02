@@ -21,7 +21,7 @@ interface BackupEntry {
   created_at: number
   has_checksum: boolean
   checksum: string | null
-  // The database dump backup.sh wrote in the same run (marveen-<stamp>.dump), or null when there is none.
+  // The database dump backup.sh wrote in the same run (fleet-<stamp>.dump), or null when there is none.
   dump: { name: string; size: number } | null
 }
 
@@ -29,7 +29,7 @@ interface BackupEntry {
 // pattern, so the paths stay inside BACKUP_DIR.
 function dumpNames(archiveName: string): { dump: string; sidecar: string } {
   const stamp = archiveName.slice('claudeclaw-'.length, -'.tar.gz'.length)
-  return { dump: `marveen-${stamp}.dump`, sidecar: `marveen-${stamp}.dump.sha256` }
+  return { dump: `fleet-${stamp}.dump`, sidecar: `fleet-${stamp}.dump.sha256` }
 }
 
 function listBackups(): BackupEntry[] {

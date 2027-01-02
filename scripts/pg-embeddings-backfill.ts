@@ -2,7 +2,7 @@
 //
 //   tsx scripts/with-config.ts pg-embeddings-backfill
 //
-// It boots the serving backend with the app URL (MARVEEN_PG_URL), the same role the dashboard runs as, and never changes the
+// It boots the serving backend with the app URL (FLEET_PG_URL), the same role the dashboard runs as, and never changes the
 // schema. It goes through the with-config runner: config.ts reads the system_config snapshot at import time, and the runner
 // loads it before this file is imported. The URL is never printed; the report holds counts only, and the runner sends the log
 // lines to stderr (with-config.ts).
@@ -22,7 +22,7 @@ async function main(args: string[]): Promise<number> {
   }
   const appUrl = resolvePgUrl()
   if (!appUrl) {
-    process.stderr.write('embeddings: MARVEEN_PG_URL is not set (the app role of the database)\n')
+    process.stderr.write('embeddings: FLEET_PG_URL is not set (the app role of the database)\n')
     return 2
   }
   try {

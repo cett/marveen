@@ -19,12 +19,12 @@ function makeCtx(method: string, path: string): { ctx: RouteContext; out: { stat
 
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), 'claude-update-route-'))
-  process.env['MARVEEN_STORE_DIR'] = tmp
+  process.env['FLEET_STORE_DIR'] = tmp
   vi.resetModules()
 })
 
 afterEach(() => {
-  delete process.env['MARVEEN_STORE_DIR']
+  delete process.env['FLEET_STORE_DIR']
   rmSync(tmp, { recursive: true, force: true })
 })
 

@@ -24,6 +24,11 @@ A Fleetward licensze: [LICENSE](./LICENSE) (MIT).
 - **Szerző**: Mike Van Horn
 - **Hol a Fleetward-ban**: generátor eszközként használjuk (nem becsomagolva) -- ezzel készülnek a `skool-cli`, `aiam-blog-pp-cli`, `connectors-hu` CLI csomagok, amelyek külső API-kat csomagolnak, plus a hozzájuk tartozó Claude Code skill fájlok.
 
+### destructive-gate (visszafordíthatatlan műveletek kapuja)
+- **Forrás**: https://github.com/Szotasz/marveen/pull/1357 (upstream, MIT)
+- **Hol a Fleetward-ban**: `scripts/hooks/destructive-gate.py`
+- **Mit csinál nálunk**: PreToolUse kapu, ami a tool-hívás bemenetét vizsgálja futás előtt, és a szűk, visszafordíthatatlan műveletlistát tiltja. Az upstream fájlszerkezetét és a kontextus-érzékeny vizsgálatot (komment és heredoc kezelése) vettük át.
+
 ## Koncepcionális hatás (nem becsomagolt kód)
 
 ### Mark Kashef -- Claude Code-alapú AI-asszisztens architektúra

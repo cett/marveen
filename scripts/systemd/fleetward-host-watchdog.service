@@ -12,7 +12,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/path/to/fleetward/scripts/host-restart-watchdog.sh
-Environment=MARVEEN_STORE=/path/to/fleetward/store
+Environment=FLEET_STORE=/path/to/fleetward/store
 Environment=TELEGRAM_ENV=/home/USER/.claude/channels/telegram/.env
 Environment=PATH=/home/USER/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/USER

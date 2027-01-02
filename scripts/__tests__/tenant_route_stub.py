@@ -424,12 +424,12 @@ class RouteHarness(unittest.TestCase):
         at `url` (default: the stub). pg=False: NO PostgreSQL configuration in any of the layers (no URL, empty secret and
         env dirs, no marker variable, no store-dir variable); the stub URL is still given, so a hook that asked it is seen."""
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith("MARVEEN_PG") and k not in ("DASHBOARD_BASE_URL", "MARVEEN_STORE_DIR", "MARVEEN_AGENT_TOKEN_FILE")}
-        env.update(SECRET_MOUNT_DIR=self.empty, CLAUDECLAW_ENV_DIR=self.empty, MARVEEN_AGENT_TOKEN_FILE=self.token_file,
+               if not k.startswith("FLEET_PG") and k not in ("DASHBOARD_BASE_URL", "FLEET_STORE_DIR", "FLEET_AGENT_TOKEN_FILE")}
+        env.update(SECRET_MOUNT_DIR=self.empty, CLAUDECLAW_ENV_DIR=self.empty, FLEET_AGENT_TOKEN_FILE=self.token_file,
                    LEDGER_DB_PATH=db or os.path.join(self.tmp.name, "does-not-exist", "x.db"),
                    DASHBOARD_BASE_URL=url or self.stub.url)
         if pg:
-            env["MARVEEN_PG_URL"] = "postgres://placeholder.invalid/db"
+            env["FLEET_PG_URL"] = "postgres://placeholder.invalid/db"
         return env
 
     def run_hook(self, name, payload, hooks=None, pg=True, url=None, db=None, watch=None, raw=None):

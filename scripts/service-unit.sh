@@ -16,13 +16,13 @@ service_unit_exists() {
   return 1
 }
 
-# service_unit_candidates ENV_FILE: SERVICE_ID (when set), then MAIN_AGENT_ID (default "marveen"), one per line.
+# service_unit_candidates ENV_FILE: SERVICE_ID (when set), then MAIN_AGENT_ID (default "fleetward"), one per line.
 # A value outside the identifier alphabet is dropped: it is never turned into a path or a unit name.
 service_unit_candidates() {
   local service main id
   service="$(env_bare_value SERVICE_ID "$1")"
   main="$(env_bare_value MAIN_AGENT_ID "$1")"
-  main="${main:-marveen}"
+  main="${main:-fleetward}"
   [ "$service" = "$main" ] && service=""
   for id in "$service" "$main"; do
     [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] && printf '%s\n' "$id"

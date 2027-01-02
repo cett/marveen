@@ -87,13 +87,13 @@ async function seededDb(): Promise<PgTestDb> {
   const db = await createPgTestDb()
   made.push(db)
   await db.pool.query("INSERT INTO tenants (id, display_name, created_at) VALUES ('tenant-t1', 'Tenant 1', 1) ON CONFLICT DO NOTHING")
-  vi.stubEnv('MARVEEN_PG_URL', db.appUrl)
+  vi.stubEnv('FLEET_PG_URL', db.appUrl)
   return db
 }
 
 /** A database URL nothing listens on. */
 function stubUnreachableDatabase(): void {
-  vi.stubEnv('MARVEEN_PG_URL', 'postgres://marveen_app:not-a-real-secret@127.0.0.1:1/none?connect_timeout=2')
+  vi.stubEnv('FLEET_PG_URL', 'postgres://fleet_app:not-a-real-secret@127.0.0.1:1/none?connect_timeout=2')
 }
 
 interface BudgetFixture { id: string; scope: 'global' | 'agent' | 'tenant'; scope_ref?: string; amount: number }
@@ -373,7 +373,7 @@ describe('the boot is the coordinator boot: it never migrates', () => {
     const db = await seededDb()
     await addBudget(db, { id: 'global-monthly', scope: 'global', amount: 1000 })
     await addRaw(db, 'default', 'agent-a', 600, 0)
-    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', db.ownerUrl)
+    vi.stubEnv('FLEET_PG_MIGRATE_URL', db.ownerUrl)
 
     const out = await runBudgetAlertJob(NOW_MS)
 

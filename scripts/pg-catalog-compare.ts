@@ -58,13 +58,15 @@ export const USAGE = [
   'usage: CATALOG_COMPARE_A_URL=... CATALOG_COMPARE_B_URL=... npx tsx scripts/pg-catalog-compare.ts [--catalog-only] [--help]',
   '  connection strings come from the environment only (never printed, never on the command line)',
   '  --catalog-only  read the catalogs only: no row of any table is read; seed-rows is SKIPPED and the run is never a full match',
+  '  --ignore-sequence-positions  do not compare the sequence POSITIONS (a live database renamed in place differs from a fresh',
+  '                  baseline there); the definitions are still compared; every ignored position is listed; never a full match',
   '  privileges of the role that runs it:',
   '    full run:      CONNECT on each database, USAGE on schema public, SELECT on its tables (rows are compared)',
   '    --catalog-only: CONNECT, USAGE on schema public, SELECT on the SEQUENCES of public (their positions are read);',
   '                    NO SELECT on any table',
   '    a missing privilege stops the run with an error (exit 2): a section is never skipped silently',
   '  exit codes: 0 same, 1 a difference or a problem, 2 usage, rename map, connection or privilege error,',
-  '              3 catalog-only run with the catalogs the same: rows NOT compared, not a full match',
+  '              3 the catalogs the same, but rows NOT compared (catalog-only) or sequence positions NOT compared (switch): not a full match',
 ].join('\n')
 
 async function main(): Promise<number> {
@@ -74,7 +76,7 @@ async function main(): Promise<number> {
     return 0
   }
   // An unknown switch must not start a run: a typo such as --catalog_only would otherwise compare the rows too.
-  const known = ['--catalog-only']
+  const known = ['--catalog-only', '--ignore-sequence-positions']
   const unknown = args.filter((a) => !known.includes(a))
   if (unknown.length > 0) {
     // the argument itself is not echoed: a mistyped connection string on the command line would be printed with its password
@@ -88,6 +90,7 @@ async function main(): Promise<number> {
     return 2
   }
   const catalogOnly = args.includes('--catalog-only')
+  const ignoreSequencePositions = args.includes('--ignore-sequence-positions')
   const mapPath = process.env.CATALOG_COMPARE_RENAMES || DEFAULT_RENAME_MAP
   let declared
   try {
@@ -97,13 +100,13 @@ async function main(): Promise<number> {
     return 2
   }
   try {
-    const c = await compareDatabases(urlA, urlB, { renames: declared.renames, replacements: declared.replacements, catalogOnly })
+    const c = await compareDatabases(urlA, urlB, { renames: declared.renames, replacements: declared.replacements, removed: declared.removed, catalogOnly, ignoreSequencePositions })
     console.log(formatReport(c.report))
     console.log(notesText('A', c.notesA))
     console.log(notesText('B', c.notesB))
     console.log(`read-only transactions: A=${c.readOnlyA} B=${c.readOnlyB}`)
     if (!c.report.ok) return 1
-    return c.report.skipped.length > 0 ? 3 : 0
+    return c.report.skipped.length > 0 || c.report.positionsNotCompared.length > 0 ? 3 : 0
   } catch (err) {
     const message = (err as Error).message
     console.error(message)

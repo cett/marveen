@@ -1,6 +1,6 @@
 // The pools the PG harness hands out (src/__tests__/helpers/pg-test-db.ts): `pool` is the admin (setup and the oracle),
 // `appPool` is what an isolation cell claims against, `ownerPool` is only for the DDL a cell needs, and `appDbx()` is the
-// facade over the app pool. `npm run test:pg` (a real server, MARVEEN_PG_TEST_URL). No policy exists yet, so no cell here
+// facade over the app pool. `npm run test:pg` (a real server, FLEET_PG_TEST_URL). No policy exists yet, so no cell here
 // says anything about row-level security except which role is connected.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createPgTestDb, PG_TEST_APP_ROLE, PG_TEST_OWNER_ROLE, type PgTestDb } from '../helpers/pg-test-db.js'

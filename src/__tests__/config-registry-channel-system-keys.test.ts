@@ -54,10 +54,10 @@ describe('CHANNEL_PROVIDER registry entry', () => {
 describe('MAIN_AGENT_ID registry entry', () => {
   const def = getSettingDefinition('MAIN_AGENT_ID')!
 
-  it('is not secret, requires a restart, and defaults to marveen', () => {
+  it('is not secret, requires a restart, and defaults to fleetward', () => {
     expect(def.secret).toBe(false)
     expect(def.requiresRestart).toBe(true)
-    expect(def.default).toBe('marveen')
+    expect(def.default).toBe('fleetward')
     expect(def.type).toBe('string')
   })
 

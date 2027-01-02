@@ -107,7 +107,7 @@ class TestHooksAgentToken(unittest.TestCase):
         cwd = self.root if who == "main-x" else os.path.join(self.root, "agents", who)
         env = dict(os.environ, WEB_PORT=str(self.srv.server_address[1]))
         env.pop("MAIN_AGENT_ID", None)
-        env.pop("MARVEEN_AGENT_TOKEN_FILE", None)
+        env.pop("FLEET_AGENT_TOKEN_FILE", None)
         return subprocess.run(
             [sys.executable, os.path.join(self.root, "scripts", "hooks", script.split()[0])] + script.split()[1:],
             input=json.dumps(payload(cwd)).encode(), env=env, cwd=cwd, timeout=30, capture_output=True)
@@ -181,22 +181,22 @@ class TestAutoSkillifyNotify(unittest.TestCase):
     def setUp(self):
         Rec.seen = []
         self.store = tempfile.mkdtemp(prefix="t3-skillify-")
-        self._old = (self.mod.DASHBOARD_URL, self.mod.DASHBOARD_STORE_DIR, os.environ.get("MARVEEN_AGENT_TOKEN_FILE"))
+        self._old = (self.mod.DASHBOARD_URL, self.mod.DASHBOARD_STORE_DIR, os.environ.get("FLEET_AGENT_TOKEN_FILE"))
         self.mod.DASHBOARD_URL = "http://127.0.0.1:%d" % self.srv.server_address[1]
         self.mod.DASHBOARD_STORE_DIR = self.store
-        os.environ.pop("MARVEEN_AGENT_TOKEN_FILE", None)
+        os.environ.pop("FLEET_AGENT_TOKEN_FILE", None)
 
     def tearDown(self):
         self.mod.DASHBOARD_URL, self.mod.DASHBOARD_STORE_DIR = self._old[0], self._old[1]
         if self._old[2] is not None:
-            os.environ["MARVEEN_AGENT_TOKEN_FILE"] = self._old[2]
+            os.environ["FLEET_AGENT_TOKEN_FILE"] = self._old[2]
         shutil.rmtree(self.store, ignore_errors=True)
 
     def test_own_token_is_used(self):
         p = os.path.join(self.store, "own")
         with open(p, "w") as f:
             f.write("own-zz\n")
-        os.environ["MARVEEN_AGENT_TOKEN_FILE"] = p
+        os.environ["FLEET_AGENT_TOKEN_FILE"] = p
         self.mod._notify_main_agent("zz-agent", "/d", "r")
         self.assertEqual([c["auth"] for c in Rec.seen], ["Bearer own-zz"])
 

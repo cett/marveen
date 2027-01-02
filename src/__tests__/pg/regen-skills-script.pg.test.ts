@@ -50,9 +50,9 @@ afterAll(async () => {
 function cli(entry: string[], args: string[], extraEnv: NodeJS.ProcessEnv = {}, pgUrl: string = db.appUrl) {
   return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
     const env: NodeJS.ProcessEnv = {
-      ...process.env, HOME: homeDir, MARVEEN_STORE_DIR: storeDir, MARVEEN_PG_URL: pgUrl, CLAUDECLAW_ENV_DIR: envDir, SKILL_SQL_REGEN: '1', ...extraEnv,
+      ...process.env, HOME: homeDir, FLEET_STORE_DIR: storeDir, FLEET_PG_URL: pgUrl, CLAUDECLAW_ENV_DIR: envDir, SKILL_SQL_REGEN: '1', ...extraEnv,
     }
-    delete env['MARVEEN_PG_MIGRATE_URL']
+    delete env['FLEET_PG_MIGRATE_URL']
     const p = spawn(TSX, [...entry, ...args], { cwd: ROOT, env })
     let stdout = ''
     let stderr = ''
@@ -102,7 +102,7 @@ describe('scripts/regen-skills.ts on PostgreSQL (the real script, a child proces
 
   it('a failed config snapshot load is one Error line on stderr and exit 1, with no stack trace', async () => {
     // nothing listens on port 1: the snapshot load fails before the body is imported
-    const r = await cli(DIRECT, ['--check'], {}, 'postgres://marveen_app@127.0.0.1:1/marveen')
+    const r = await cli(DIRECT, ['--check'], {}, 'postgres://fleet_app@127.0.0.1:1/marveen')
     expect(r.status).toBe(1)
     expect(r.stderr).toMatch(/^Error: /m)
     expect(r.stderr).not.toMatch(/^\s+at /m)

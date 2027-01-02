@@ -21,13 +21,13 @@
 set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/curl-tok.sh" 2>/dev/null || true  # curl_tok_url: the bot token goes to curl on stdin, not argv
 
-STATE_DIR="${MARVEEN_STORE:-$HOME/marveen/store}"
+STATE_DIR="${FLEET_STORE:-$HOME/marveen/store}"
 STATE_FILE="$STATE_DIR/.last-btime"
 ENV_FILE="${TELEGRAM_ENV:-$HOME/.claude/channels/telegram/.env}"
 # Alert target chat-id -- MUST come from the install's own config; there is
 # deliberately NO hardcoded fallback (a hardcoded id would make every downstream
 # install send its host-stability alerts to that one private chat).
-CHAT_ID="${MARVEEN_ALERT_CHAT_ID:-}"
+CHAT_ID="${FLEET_ALERT_CHAT_ID:-}"
 
 log() { echo "[host-restart-watchdog] $*"; }
 
@@ -102,7 +102,7 @@ if [[ -n "$token" && -n "$CHAT_ID" ]]; then
     --data-urlencode "text=${msg}" >/dev/null 2>&1 \
     && log "Telegram sent" || log "Telegram send failed (best-effort)"
 else
-  log "skipping Telegram (${HOST_KIND} restart still logged): missing${token:+}$( [[ -z "$token" ]] && echo ' TELEGRAM_BOT_TOKEN(via TELEGRAM_ENV)')$( [[ -z "$CHAT_ID" ]] && echo ' MARVEEN_ALERT_CHAT_ID')"
+  log "skipping Telegram (${HOST_KIND} restart still logged): missing${token:+}$( [[ -z "$token" ]] && echo ' TELEGRAM_BOT_TOKEN(via TELEGRAM_ENV)')$( [[ -z "$CHAT_ID" ]] && echo ' FLEET_ALERT_CHAT_ID')"
 fi
 
 exit 0

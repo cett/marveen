@@ -90,7 +90,7 @@ const CHAT_SYSTEM_AGENTS = new Set(['heartbeat','telegram-coordinator','channel-
 function chatOwnerName() { return window._mainAgent?.ownerName || '' }
 
 // The main agent's display name (BOT_NAME). mainAgentId() is the routing id
-// (e.g. "marveen") used for matching, avatar lookups and API calls; this is
+// (e.g. "fleetward") used for matching, avatar lookups and API calls; this is
 // what the user should SEE. Sourced from the backend (/api/v1/main-agent -> name,
 // mirrored into _brandTokens.bot by initSidebarBrand), so a renamed install
 // shows its real bot name. Falls back to the id before _mainAgent resolves.

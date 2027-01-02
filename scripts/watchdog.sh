@@ -124,7 +124,7 @@ fi
 
 # ── Main agent session ─────────────────────────────────────────────────────
 MAIN_AGENT_ID="$(grep -E '^MAIN_AGENT_ID=' "$INSTALL_DIR/.env" 2>/dev/null | head -1 | cut -d= -f2-)"
-MAIN_AGENT_ID="${MAIN_AGENT_ID:-marveen}"
+MAIN_AGENT_ID="${MAIN_AGENT_ID:-fleetward}"
 MAIN_SESSION="${MAIN_AGENT_ID}-channels"
 
 if ! tmux has-session -t "$MAIN_SESSION" 2>/dev/null; then
@@ -169,7 +169,7 @@ for AGENT_DIR in "$INSTALL_DIR/agents"/*/; do
   CMD="export PATH=\"/opt/homebrew/bin:\$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:\$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:\$PATH\" && unset TELEGRAM_BOT_TOKEN SLACK_BOT_TOKEN SLACK_APP_TOKEN DISCORD_BOT_TOKEN && export DISABLE_AUTOUPDATER=1 && export ${STATE_ENV_VAR}=\"$CHAN_DIR\" && cd \"$AGENT_DIR\" && ${CLAUDE_BIN} --dangerously-skip-permissions --model '$MODEL' --channels plugin:${AGENT_PROVIDER}@claude-plugins-official"
 
   # X2/B (review): the agent-session marker of the break-glass CLIs, in front of the launch command
-  tmux new-session -d -s "$SESSION_NAME" "export MARVEEN_AGENT_SESSION=\"$SESSION_NAME\"; $CMD" 2>/dev/null
+  tmux new-session -d -s "$SESSION_NAME" "export FLEET_AGENT_SESSION=\"$SESSION_NAME\"; $CMD" 2>/dev/null
   sleep 2
 
   if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then

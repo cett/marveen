@@ -155,7 +155,7 @@ describe('main-session restart is platform-correct (2026-07-26 launchctl ENOENT)
 // can read as saturated/idle again before it has settled.
 //
 // The mechanism is the one already shared by every other respawner: the
-// lastMainRespawnAt() stamp plus MARVEEN_POST_RESPAWN_GRACE_MS. Deliberately NO
+// lastMainRespawnAt() stamp plus FLEET_POST_RESPAWN_GRACE_MS. Deliberately NO
 // new tunable -- see stuck-tool-call-watcher.ts, which gates its recovery the
 // same way against the same stamp.
 describe('context guard defers a main restart inside the post-respawn grace', () => {

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# PostgreSQL restore point for backup.sh: marveen-<stamp>.dump plus marveen-<stamp>.dump.sha256 in the backup directory.
+# PostgreSQL restore point for backup.sh: fleet-<stamp>.dump plus fleet-<stamp>.dump.sha256 in the backup directory.
 #
 # Sourced by backup.sh; it does nothing when run directly. The same checks as the nightly dump and pre-modify-backup.sh
 # --pg-dump, and the same failure rule: the dump is written under a hidden temporary name, verified with pg_restore -l,
-# and renamed into place last. The sidecar takes its final name before the dump does, so a marveen-<stamp>.dump never
+# and renamed into place last. The sidecar takes its final name before the dump does, so a fleet-<stamp>.dump never
 # exists without its sidecar. The sidecar is named <dump>.sha256, the name scripts/pg-restore-drill.sh expects.
 # A failure removes only what this call created; a dump of the same stamp is never touched.
 #
-# Passfile: ${PG_DRILL_BACKUP_PASSFILE:-~/.pgpass-marveen-backup}, mode 0600. It is checked, never read or printed, and
+# Passfile: ${PG_DRILL_BACKUP_PASSFILE:-~/.pgpass-fleet-backup}, mode 0600. It is checked, never read or printed, and
 # never put in an argument. The serving URL and any password variable are unset before any client tool runs.
 #
 # Result: returns 0 on success (PG_DUMP_FILE, PG_DUMP_HASH, PG_DUMP_SIZE set); returns 1 with PG_DUMP_REASON set.
@@ -21,9 +21,9 @@ PG_PLACED_SIDE=0
 
 pg_restore_point_die() {
   PG_DUMP_REASON="$1"
-  rm -f "$2/.marveen-$3.dump.partial" "$2/.marveen-$3.dump.sha256.partial" "$2/.pg-dump-$3.err"
-  [ "$PG_PLACED_SIDE" -eq 1 ] && rm -f "$2/marveen-$3.dump.sha256"
-  [ "$PG_PLACED_DUMP" -eq 1 ] && rm -f "$2/marveen-$3.dump"
+  rm -f "$2/.fleet-$3.dump.partial" "$2/.fleet-$3.dump.sha256.partial" "$2/.pg-dump-$3.err"
+  [ "$PG_PLACED_SIDE" -eq 1 ] && rm -f "$2/fleet-$3.dump.sha256"
+  [ "$PG_PLACED_DUMP" -eq 1 ] && rm -f "$2/fleet-$3.dump"
   PG_PLACED_SIDE=0
   PG_PLACED_DUMP=0
   return 1
@@ -38,22 +38,22 @@ pg_restore_point_find_bin() {  # the drill's lookup: BIN_DIR first, then PATH
 # pg_restore_point_write <backup-dir> <stamp>
 pg_restore_point_write() {
   local dest="$1" stamp="$2"
-  local host="${PG_DRILL_HOST:-127.0.0.1}" port="${PG_DRILL_PORT:-5432}" db="${PG_DRILL_DB:-marveen}"
-  local role="${PG_DRILL_BACKUP_ROLE:-marveen_backup}"
-  local passfile="${PG_DRILL_BACKUP_PASSFILE:-${HOME}/.pgpass-marveen-backup}"
+  local host="${PG_DRILL_HOST:-127.0.0.1}" port="${PG_DRILL_PORT:-5432}" db="${PG_DRILL_DB:-fleet}"
+  local role="${PG_DRILL_BACKUP_ROLE:-fleet_backup}"
+  local passfile="${PG_DRILL_BACKUP_PASSFILE:-${HOME}/.pgpass-fleet-backup}"
   local limit="${PG_DUMP_TIMEOUT_SECS:-900}"
-  local name="marveen-${stamp}.dump" side="marveen-${stamp}.dump.sha256"
+  local name="fleet-${stamp}.dump" side="fleet-${stamp}.dump.sha256"
   local dump="$dest/$name" err="$dest/.pg-dump-${stamp}.err"
-  local part="$dest/.marveen-${stamp}.dump.partial" side_tmp="$dest/.marveen-${stamp}.dump.sha256.partial"
-  unset MARVEEN_PG_URL MARVEEN_PG_MIGRATE_URL PGPASSWORD
+  local part="$dest/.fleet-${stamp}.dump.partial" side_tmp="$dest/.fleet-${stamp}.dump.sha256.partial"
+  unset FLEET_PG_URL FLEET_PG_MIGRATE_URL PGPASSWORD
   # A run killed without its shell cleanup (SIGKILL, a timeout of its caller) leaves its hidden partial files behind, and
   # nothing else removes them. At the start of a run, remove those of this script's own names that are older than a day.
   # Anything fresh, and any file with another name, is left alone (a live run is always fresh).
   local left base
-  for left in "$dest"/.marveen-*.dump.partial "$dest"/.marveen-*.dump.sha256.partial "$dest"/.pg-dump-*.err; do
+  for left in "$dest"/.fleet-*.dump.partial "$dest"/.fleet-*.dump.sha256.partial "$dest"/.pg-dump-*.err; do
     [[ -f "${left}" ]] || continue
     base="${left##*/}"
-    if [[ "${base}" =~ ^\.marveen-[0-9]{8}-[0-9]{6}\.dump(\.sha256)?\.partial$ || "${base}" =~ ^\.pg-dump-[0-9]{8}-[0-9]{6}\.err$ ]] \
+    if [[ "${base}" =~ ^\.fleet-[0-9]{8}-[0-9]{6}\.dump(\.sha256)?\.partial$ || "${base}" =~ ^\.pg-dump-[0-9]{8}-[0-9]{6}\.err$ ]] \
       && [[ -n "$(find "${left}" -mmin +1440 -print 2>/dev/null)" ]]; then
       rm -f "${left}"
     fi

@@ -27,7 +27,7 @@ import { listEgressAllowlistValues } from '../db.js'
 
 // SCRIPTS_DIR (config.js): when vitest runs from a git worktree under /tmp,
 // PROJECT_ROOT resolves to /tmp/wt-*/ which isUnsafeHookCommand() below
-// blocks. MARVEEN_SCRIPTS_DIR lets the test environment point hook-script
+// blocks. FLEET_SCRIPTS_DIR lets the test environment point hook-script
 // lookups at the real repo root without moving PROJECT_ROOT (which is also
 // the agents/ and templates/ base). Also used by resolveTemplatePlaceholders
 // (agent-scaffold-templates.ts) via the same config.js export, so the

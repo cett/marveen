@@ -34,7 +34,7 @@ beforeAll(async () => {
   )
   // ideas: tenant-x owns x-a and x-b, tenant-y owns y-c
   for (const [id, tenant] of [['x-a', 'tenant-x'], ['x-b', 'tenant-x'], ['y-c', 'tenant-y']]) {
-    await db.pool.query('INSERT INTO idea_box (id, title, created_at, updated_at, tenant_id) VALUES ($1, $1, $2, $2, $3)', [id, NOW, tenant])
+    await db.pool.query('INSERT INTO idea_box (id, title, source, created_at, updated_at, tenant_id) VALUES ($1, $1, \'test\', $2, $2, $3)', [id, NOW, tenant])
   }
   // skill revisions: tenant-x owns revisions 9001 and 9002 (two and one companion files), tenant-y owns 9003 (one file). The
   // file rows have no tenant column of their own; they are the rows the explicit skill_revision_files delete exists for.

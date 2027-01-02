@@ -27,13 +27,13 @@ beforeEach(() => {
   // an empty .env directory: the URL can come from the process environment only
   envDir = mkdtempSync(join(tmpdir(), 'carl-config-bootstrap-'))
   vi.stubEnv('CLAUDECLAW_ENV_DIR', envDir)
-  vi.stubEnv('MARVEEN_PG_URL', '')
+  vi.stubEnv('FLEET_PG_URL', '')
   vi.resetModules()
   vi.doMock('../config-snapshot-loader.js', () => ({
     loadSystemConfigSnapshot: (url: string) => {
       state.loads++
       state.urls.push(url)
-      state.envAtLoad.push([process.env.MARVEEN_PG_URL, process.env.MARVEEN_PG_MIGRATE_URL])
+      state.envAtLoad.push([process.env.FLEET_PG_URL, process.env.FLEET_PG_MIGRATE_URL])
       if (state.throws) throw new Error('system_config snapshot could not be read (no error code)')
       return { SCHEDULER_TZ: 'Asia/Tokyo' }
     },
@@ -55,7 +55,7 @@ describe('ensureConfigSnapshot', () => {
   })
 
   it('a PostgreSQL URL: the snapshot is loaded from that URL and set for the process', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', PG_URL)
+    vi.stubEnv('FLEET_PG_URL', PG_URL)
     const { ensureConfigSnapshot } = await import('../config-bootstrap.js')
     const snapshot = await import('../config-snapshot.js')
     await ensureConfigSnapshot()
@@ -65,20 +65,20 @@ describe('ensureConfigSnapshot', () => {
   })
 
   it('the keys are scrubbed from process.env before the loader runs, and the loader still gets the URL', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', PG_URL)
-    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', PG_MIGRATE_URL)
+    vi.stubEnv('FLEET_PG_URL', PG_URL)
+    vi.stubEnv('FLEET_PG_MIGRATE_URL', PG_MIGRATE_URL)
     const { ensureConfigSnapshot } = await import('../config-bootstrap.js')
     await ensureConfigSnapshot()
     // the loader body sees neither key in the environment (the mock records them at call time)
     expect(state.envAtLoad).toEqual([[undefined, undefined]])
     // ...but the value still reaches the loader through the captured map
     expect(state.urls).toEqual([PG_URL])
-    expect(process.env.MARVEEN_PG_URL).toBeUndefined()
-    expect(process.env.MARVEEN_PG_MIGRATE_URL).toBeUndefined()
+    expect(process.env.FLEET_PG_URL).toBeUndefined()
+    expect(process.env.FLEET_PG_MIGRATE_URL).toBeUndefined()
   })
 
   it('called twice: the snapshot is loaded once, and the second call waits for the same load', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', PG_URL)
+    vi.stubEnv('FLEET_PG_URL', PG_URL)
     const { ensureConfigSnapshot } = await import('../config-bootstrap.js')
     await ensureConfigSnapshot()
     await ensureConfigSnapshot()
@@ -86,7 +86,7 @@ describe('ensureConfigSnapshot', () => {
   })
 
   it('a failed load rejects, and the message names the snapshot step, never the URL or the password', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', PG_URL)
+    vi.stubEnv('FLEET_PG_URL', PG_URL)
     state.throws = true
     const { ensureConfigSnapshot } = await import('../config-bootstrap.js')
     const err = await ensureConfigSnapshot().catch((e: Error) => e)
@@ -96,7 +96,7 @@ describe('ensureConfigSnapshot', () => {
   })
 
   it('after a failed load, the next call rejects too: a caller cannot continue past it by calling again', async () => {
-    vi.stubEnv('MARVEEN_PG_URL', PG_URL)
+    vi.stubEnv('FLEET_PG_URL', PG_URL)
     state.throws = true
     const { ensureConfigSnapshot } = await import('../config-bootstrap.js')
     await expect(ensureConfigSnapshot()).rejects.toThrow('system_config snapshot could not be read')

@@ -75,7 +75,7 @@ export async function tryHandleSecurity(ctx: RouteContext): Promise<boolean> {
   try {
     const outcome = await bridgeEnroll({ keyLine, name, host, sshPort })
     // Metadata only into the trail -- never the bundle or key material. An
-    // active MARVEEN_SSH_DIR override (test seam) is flagged so an incident
+    // active FLEET_SSH_DIR override (test seam) is flagged so an incident
     // where pairing "succeeded but does not work" is explainable from the
     // audit row alone.
     const overrideNote = sshDirOverride() ? ' sshdir_override=1' : ''

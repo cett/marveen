@@ -14,7 +14,7 @@ approval it waits for; the hash form finds the newest approved, unused request f
 message id of the send) and --consumer (a short name of the sender) are free-form labels.
 
 Authentication is the calling agent's own token, resolved by scripts/hooks/agent_token.py (the agent
-is the working directory's, else MARVEEN_AGENT_ID, else --agent). The token goes into a request header
+is the working directory's, else FLEET_AGENT_ID, else --agent). The token goes into a request header
 only: it is never a command-line argument and never printed. The shared dashboard token is not read:
 it names no agent, and the server refuses to use up an approval for a caller without one.
 
@@ -25,7 +25,7 @@ Exit codes:
     2  anything else: network error, 400, 5xx, no token, bad arguments
 
 On success one JSON line goes to stdout: {"ok", "replayed", "window_s", "approval"}.
-Pure standard library. Test seams: DASHBOARD_BASE_URL (base url), MARVEEN_AGENT_TOKEN_FILE (token file).
+Pure standard library. Test seams: DASHBOARD_BASE_URL (base url), FLEET_AGENT_TOKEN_FILE (token file).
 """
 import argparse
 import json
@@ -144,7 +144,7 @@ def parse_args(argv):
     p.add_argument("--category", default=None, help="claim only; default email_send")
     p.add_argument("--ref", default=None, help="audit label, for example the id of the send")
     p.add_argument("--consumer", default=None, help="short name of the sender")
-    p.add_argument("--agent", default=None, help="agent id when it cannot be told from the working directory or MARVEEN_AGENT_ID")
+    p.add_argument("--agent", default=None, help="agent id when it cannot be told from the working directory or FLEET_AGENT_ID")
     return p.parse_args(argv)
 
 

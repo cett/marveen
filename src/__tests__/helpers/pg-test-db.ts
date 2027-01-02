@@ -1,7 +1,7 @@
 // PostgreSQL test harness for the Phase 2 parity tests (and the PG tests that follow them).
 //
 // One database per test file, cloned from a template that holds the PG baseline (src/migrations-pg/*.sql, applied in
-// file-name order). The server comes from MARVEEN_PG_TEST_URL, an admin URL of a throwaway server (the CI service
+// file-name order). The server comes from FLEET_PG_TEST_URL, an admin URL of a throwaway server (the CI service
 // container, or a local one): the harness creates and drops databases on it. There is no skip when the variable is
 // missing, a PG test without a server is an error, because a skipped parity test proves nothing. The PG tests live in
 // src/__tests__/pg/ and run through `npm run test:pg` (vitest.pg.config.ts); the default suite does not see them.
@@ -26,7 +26,7 @@ import { createPgDbx, type PgDbx } from '../../db/pg/dbx.js'
 import { PG_TEST_APP_ROLE } from './pg-app-role.js'
 import { parseInt8Safe, pgTypes } from '../../db/pg/types.js'
 
-export const PG_TEST_URL_ENV = 'MARVEEN_PG_TEST_URL'
+export const PG_TEST_URL_ENV = 'FLEET_PG_TEST_URL'
 export const LOCK_KEY = 'marveen-pg-test-template'
 const DEFAULT_MIGRATIONS_DIR = fileURLToPath(new URL('../../migrations-pg', import.meta.url))
 
@@ -69,16 +69,16 @@ export function listBaselineFiles(dir: string = DEFAULT_MIGRATIONS_DIR): string[
 }
 
 // bump when the way the template is built changes in a way the SQL text does not show
-const TEMPLATE_BUILD_SALT = 'runner-v2-roles'
+const TEMPLATE_BUILD_SALT = 'runner-v3-fleet-baseline'
 
 // The cluster roles the template is built with, the way production will build it: the OWNER holds the objects and runs
 // the migrations, the APP role is what the dashboard serves with (no DDL, no ownership, no BYPASSRLS), the BACKUP role
 // is the one that may read past row-level security. The passwords are throwaway values that exist only in this harness
 // and only for the test server (a CREATE ROLE here is cluster-level and survives a dropped database); they are not
 // credentials of anything.
-export const PG_TEST_OWNER_ROLE = 'marveen_owner'
+export const PG_TEST_OWNER_ROLE = 'fleet_owner'
 export { PG_TEST_APP_ROLE }
-export const PG_TEST_BACKUP_ROLE = 'marveen_backup'
+export const PG_TEST_BACKUP_ROLE = 'fleet_backup'
 const TEST_ROLE_PASSWORD: Record<string, string> = {
   [PG_TEST_OWNER_ROLE]: 'harness-only-owner',
   [PG_TEST_APP_ROLE]: 'harness-only-app',
@@ -150,11 +150,11 @@ export interface PgTestDb {
    */
   pool: pg.Pool
   /**
-   * A pool connected as the app role (marveen_app): what an isolation cell claims against. It holds only DML rights,
+   * A pool connected as the app role (fleet_app): what an isolation cell claims against. It holds only DML rights,
    * owns nothing and does not bypass row-level security, the way the dashboard will serve.
    */
   appPool: pg.Pool
-  /** A pool connected as the owner role (marveen_owner): only for the DDL a cell needs (a test-local table and policy). */
+  /** A pool connected as the owner role (fleet_owner): only for the DDL a cell needs (a test-local table and policy). */
   ownerPool: pg.Pool
   /** The facade over the app pool: `createPgDbx(appPool)`, a new facade per call over the one pool. */
   appDbx(): PgDbx
@@ -165,7 +165,7 @@ export interface PgTestDb {
 export interface PgTestDbOptions {
   /** Directory of the baseline `.sql` files (default src/migrations-pg). */
   migrationsDir?: string
-  /** Admin URL (default MARVEEN_PG_TEST_URL). */
+  /** Admin URL (default FLEET_PG_TEST_URL). */
   url?: string
 }
 
@@ -229,9 +229,9 @@ async function buildTemplate(adminUrl: string, template: string, files: string[]
   } finally {
     await admin.end()
   }
-  // The extensions are created by the admin (R1: provisioning does it; the migrations keep their IF NOT EXISTS, which
-  // is then a no-op for the owner). Only for a template that has a baseline: an EMPTY template stays empty, no table and
-  // no extension, because a test that boots on it relies on the migrations creating what the boot preflight demands.
+  // The extensions are created by the admin, as provisioning does (R1). The baseline does not create them, so the helper
+  // does it here. Only for a template that has a baseline: an EMPTY template stays empty, no table and no extension, so
+  // a test that boots on it sees the preflight refuse a database without the extensions.
   if (files.length > 0) {
     const ext = new pg.Client({ connectionString: withDatabase(adminUrl, building) })
     await ext.connect()

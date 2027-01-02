@@ -26,11 +26,11 @@ function runChild(pgUrl: string, args: string[]): { status: number | null; outpu
   try {
     const env: Record<string, string | undefined> = {
       ...process.env,
-      MARVEEN_STORE_DIR: store,
+      FLEET_STORE_DIR: store,
       CLAUDECLAW_ENV_DIR: join(scratch, 'envdir'),
     }
-    if (pgUrl === '') delete env['MARVEEN_PG_URL']
-    else env['MARVEEN_PG_URL'] = pgUrl
+    if (pgUrl === '') delete env['FLEET_PG_URL']
+    else env['FLEET_PG_URL'] = pgUrl
     const r = spawnSync(TSX, [join(ROOT, 'src/web/reconnect-cli.ts'), ...args], {
       cwd: ROOT,
       encoding: 'utf8',

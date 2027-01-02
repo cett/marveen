@@ -1,5 +1,5 @@
 #!/bin/bash
-# Marveen system health check. Run: bash scripts/doctor.sh
+# Fleetward system health check. Run: bash scripts/doctor.sh
 # Exit 0 = all OK, 1 = something failed
 
 set -u
@@ -21,7 +21,7 @@ MAIN_AGENT_ID="$(grep -E '^MAIN_AGENT_ID=' .env 2>/dev/null | head -1 | cut -d= 
 # and it is run precisely when something is already wrong.
 WEB_PORT="${WEB_PORT:-$(grep -E '^WEB_PORT=' "$(dirname "$0")/../.env" 2>/dev/null | head -1 | cut -d= -f2- | tr -d ' "')}"
 WEB_PORT="${WEB_PORT:-3420}"
-MAIN_AGENT_ID="${MAIN_AGENT_ID:-marveen}"
+MAIN_AGENT_ID="${MAIN_AGENT_ID:-fleetward}"
 
 # Authenticated GET against the dashboard; prints nothing and fails when the
 # token is missing or the dashboard does not answer. The doctor reads database
@@ -32,7 +32,7 @@ api_get() {
   printf '%s\n' "$out"
 }
 
-echo -e "\n${BOLD}Marveen Doctor${RESET}: $(date '+%Y-%m-%d %H:%M:%S')\n"
+echo -e "\n${BOLD}Fleetward Doctor${RESET}: $(date '+%Y-%m-%d %H:%M:%S')\n"
 
 # --- Services (systemd on Linux, launchd on macOS) ---
 echo -e "${BOLD}Services${RESET}"
@@ -209,7 +209,7 @@ fi
 # (the host counts that as a non-blocking error). scripts/gate-onfailure-check.py reads the tracked project
 # settings, every sub-agent's settings and ~/.claude/settings.json, and the installed claude version (the key
 # needs 2.1.314 or later). It also reads the settings file of every background worker home (the slow and the fast
-# worker of the main agent, MARVEEN_WORKER_DIR / MARVEEN_WORKER_DIR_FAST, and every ~/.*-worker* folder with a
+# worker of the main agent, FLEET_WORKER_DIR / FLEET_WORKER_DIR_FAST, and every ~/.*-worker* folder with a
 # .claude-config): one line per worker home, FAIL when a gate entry is missing or lacks onFailure "block" (a worker
 # runs with bypass permissions, so without the entries it runs ungated). A worker is fixed by a dashboard restart
 # (ensureWorkerCwd writes the entries) and a respawn of the worker. Read-only; a FAIL line is a doctor failure.
@@ -252,10 +252,10 @@ for key in MAIN_AGENT_ID BOT_NAME TELEGRAM_BOT_TOKEN ALLOWED_CHAT_ID; do
   if [ -n "$val" ]; then ok "$key: present"; else fail "$key: MISSING"; fi
 done
 # The password wall (docs/pg-provisioning.md, "Passwords"): a pg_hba rule still at trust or peer lets a local program in
-# without a password. The target is the host and port of MARVEEN_PG_URL (never its user or password), not the libpq
+# without a password. The target is the host and port of FLEET_PG_URL (never its user or password), not the libpq
 # Facts read; anything not clean is a WARN that names the target:
 #   1. passwordless probes, one per path (the URL host; for a loopback host also the default socket, 127.0.0.1 and ::1)
-#      and per role and database (the URL's role, the marveen owner and backup roles, a drill role and the OS superuser,
+#      and per role and database (the URL's role, the fleet owner and backup roles, a drill role and the OS superuser,
 #      and a replication connection as the OS superuser). A connection that gets in, or gets past authentication without a
 #      password, is a WARN. Refusals on every probe are the OK. No server on the URL's own host is a WARN (not tested).
 #   2. pg_hba_file_rules, only when readable (it needs superuser): trust or peer rules, a rule with an error or no auth
@@ -266,7 +266,7 @@ done
 # does not exist), no PGHOST, PGHOSTADDR, PGUSER, PGDATABASE or PGPORT override, C locale so a refusal is recognised by its
 # English text. A libpq warning on stderr is never a refusal: the refusal patterns are the server's own messages.
 wall_psql() {
-  env -u PGPASSWORD -u PGHOST -u PGHOSTADDR -u PGSERVICE -u PGUSER -u PGDATABASE -u PGPORT PGPASSFILE=/nonexistent/marveen-doctor-no-pgpass \
+  env -u PGPASSWORD -u PGHOST -u PGHOSTADDR -u PGSERVICE -u PGUSER -u PGDATABASE -u PGPORT PGPASSFILE=/nonexistent/fleetward-doctor-no-pgpass \
     PGCONNECT_TIMEOUT=5 LC_ALL=C psql -X -w "$@"
 }
 
@@ -289,28 +289,28 @@ pg_hba_wall_check() {
     warn "psql not found: the pg_hba check did not run"
     return
   fi
-  local bad="MARVEEN_PG_URL could not be parsed: the pg_hba check did not run"
+  local bad="FLEET_PG_URL could not be parsed: the pg_hba check did not run"
   local lines url rest pre userinfo hostpart user_raw host port delim mlen db_raw plain label app expect dbname urole osuser
   local rows rc weak broken count bcount list newer newer_rc problems pg_re auth_re i pname pr p role rest2 db kind cls out out_rc
   local refused_n refused_paths nosrv_paths note hflag what
   local -a tl th probes
   # The app reads the secret mount first, then the environment, then the .env file (src/db/pg/url.ts). This check reads the
   # .env line only, so when another source could win it does not vouch for a URL it did not read.
-  if [ -e /run/secrets/MARVEEN_PG_URL ]; then
-    warn "MARVEEN_PG_URL comes from the secret mount: the pg_hba check did not read it"
+  if [ -e /run/secrets/FLEET_PG_URL ]; then
+    warn "FLEET_PG_URL comes from the secret mount: the pg_hba check did not read it"
     return
   fi
-  if [ -n "${MARVEEN_PG_URL:-}" ]; then
-    warn "MARVEEN_PG_URL is set in the environment, which the app reads before .env: the pg_hba check did not run"
+  if [ -n "${FLEET_PG_URL:-}" ]; then
+    warn "FLEET_PG_URL is set in the environment, which the app reads before .env: the pg_hba check did not run"
     return
   fi
-  lines=$(grep -c -E '^MARVEEN_PG_URL=' .env 2>/dev/null || true)
+  lines=$(grep -c -E '^FLEET_PG_URL=' .env 2>/dev/null || true)
   if [ "${lines:-0}" -eq 0 ]; then return; fi
   if [ "$lines" -gt 1 ]; then
-    warn "MARVEEN_PG_URL is in .env more than once: the pg_hba check did not run"
+    warn "FLEET_PG_URL is in .env more than once: the pg_hba check did not run"
     return
   fi
-  url=$(grep -E '^MARVEEN_PG_URL=' .env 2>/dev/null | head -1 | cut -d= -f2-)
+  url=$(grep -E '^FLEET_PG_URL=' .env 2>/dev/null | head -1 | cut -d= -f2-)
   # Quotes around the value are dropped, as the app drops them (src/env.ts).
   if [[ $url == \"*\" || $url == \'*\' ]]; then url=${url:1:${#url}-2}; fi
   # The URL is read the way libpq reads a URI: the userinfo ends at the first '@' that comes before the first '/'. A '@'
@@ -320,7 +320,7 @@ pg_hba_wall_check() {
   # not read such a URL and says so. The parameter's value is not printed.
   q=$(printf '%s' "${url#*\?}" | tr 'A-Z' 'a-z')
   if [[ $url == *\?* ]] && [[ $q =~ (^|\&)(host|hostaddr|port|user|dbname|database|password|service)= ]]; then
-    warn "MARVEEN_PG_URL sets a connection setting in its query string: the pg_hba check did not run (keep the settings in the URL's own parts)"
+    warn "FLEET_PG_URL sets a connection setting in its query string: the pg_hba check did not run (keep the settings in the URL's own parts)"
     return
   fi
   pg_re='^postgres(ql)?://(.*)$'
@@ -339,7 +339,7 @@ pg_hba_wall_check() {
   # The app's parser (pg-connection-string) reads a raw '#' or '?' in the userinfo as another host: refuse rather than check
   # the wrong host. A '@' with an empty user is refused too: the text before it would be a password.
   if [[ $userinfo == *[#?]* ]]; then
-    warn "MARVEEN_PG_URL has a raw '#' or '?' in its password: the app reads another host, so the pg_hba check did not run (percent-encode it)"
+    warn "FLEET_PG_URL has a raw '#' or '?' in its password: the app reads another host, so the pg_hba check did not run (percent-encode it)"
     return
   fi
   if [[ $pre == *@* ]] && [ -z "$user_raw" ]; then warn "$bad"; return; fi
@@ -347,20 +347,20 @@ pg_hba_wall_check() {
   # The app's own parser (pg-connection-string, the one pg.Client uses) must read the same host, port, role and database.
   # The URL goes in on stdin; only the four parsed fields come back, and a parse error prints nothing.
   if ! command -v node >/dev/null 2>&1 || [ ! -f node_modules/pg-connection-string/package.json ]; then
-    warn "MARVEEN_PG_URL could not be cross-checked with the app's parser (node or node_modules is missing): the pg_hba check did not run"
+    warn "FLEET_PG_URL could not be cross-checked with the app's parser (node or node_modules is missing): the pg_hba check did not run"
     return
   fi
   app=$(printf '%s' "$url" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const c=require(process.cwd()+"/node_modules/pg-connection-string").parse(s);process.stdout.write(JSON.stringify([c.host||"",String(c.port||5432),c.user||"",c.database||c.user||"",c.hostaddr||""]))}catch(e){process.exit(3)}})' 2>/dev/null)
   app_rc=$?
   # 3 is a parse error (the URL is not read); any other failure means node itself did not run.
   if [ "$app_rc" -ne 0 ] && [ "$app_rc" -ne 3 ]; then
-    warn "MARVEEN_PG_URL could not be cross-checked with the app's parser (node did not run, exit $app_rc): the pg_hba check did not run"
+    warn "FLEET_PG_URL could not be cross-checked with the app's parser (node did not run, exit $app_rc): the pg_hba check did not run"
     return
   fi
   # hostaddr is not read by the check: any value the app would use instead of the host is a mismatch
   expect=$(printf '["%s","%s","%s","%s",""]' "$plain" "$port" "$user_raw" "${db_raw:-$user_raw}")
   if [ "$app" != "$expect" ]; then
-    warn "MARVEEN_PG_URL is read differently by the doctor and by the app: the pg_hba check did not run (percent-encode special characters in the password)"
+    warn "FLEET_PG_URL is read differently by the doctor and by the app: the pg_hba check did not run (percent-encode special characters in the password)"
     return
   fi
 
@@ -380,10 +380,10 @@ pg_hba_wall_check() {
       if [ "$plain" != "::1" ]; then tl+=("[::1]:$port"); th+=("::1"); fi
       ;;
   esac
-  # Identities: the URL's role, the marveen owner, backup and drill roles, all on the URL's database, and the OS superuser on postgres,
+  # Identities: the URL's role, the fleet owner, backup and drill roles, all on the URL's database, and the OS superuser on postgres,
   # and the OS superuser on a replication connection. Every probe names its role and database (-U, -d), so the shell's
   # environment cannot change what is tested.
-  probes=("$urole|$dbname|q" "marveen_owner|$dbname|q" "marveen_backup|$dbname|q" "marveen_drill|$dbname|q" "$osuser|postgres|q" "$osuser||r")
+  probes=("$urole|$dbname|q" "fleet_owner|$dbname|q" "fleet_backup|$dbname|q" "fleet_drill|$dbname|q" "$osuser|postgres|q" "$osuser||r")
 
   refused_n=0; refused_paths=""; nosrv_paths=""
   for i in "${!tl[@]}"; do
@@ -468,16 +468,16 @@ pg_hba_wall_check() {
 }
 # PostgreSQL URLs in .env (serving and owner). Both are credentials: a .env that carries either must be readable by
 # its owner only. Key names and the file mode are printed, never the values. No PostgreSQL key in .env: silent.
-if grep -qE '^MARVEEN_PG_(MIGRATE_)?URL=[^[:space:]]' .env 2>/dev/null; then
+if grep -qE '^FLEET_PG_(MIGRATE_)?URL=[^[:space:]]' .env 2>/dev/null; then
   if [ "$(uname -s)" = "Darwin" ]; then pg_mode=$(stat -L -f '%Lp' .env 2>/dev/null); else pg_mode=$(stat -L -c '%a' .env 2>/dev/null); fi
-  pg_keys=$(grep -oE '^MARVEEN_PG_(MIGRATE_)?URL=[^[:space:]]+' .env | cut -d= -f1 | tr '\n' ' ')
+  pg_keys=$(grep -oE '^FLEET_PG_(MIGRATE_)?URL=[^[:space:]]+' .env | cut -d= -f1 | tr '\n' ' ')
   if [ -n "$pg_mode" ] && [ $(( 8#$pg_mode & 0177 )) -eq 0 ]; then
     ok ".env holds ${pg_keys}(mode $pg_mode): owner-only"
   else
     fail ".env holds ${pg_keys}with mode ${pg_mode:-unknown}: must be 0600 (chmod 600 .env)"
   fi
-  if grep -qE '^MARVEEN_PG_MIGRATE_URL=[^[:space:]]' .env 2>/dev/null; then
-    warn "MARVEEN_PG_MIGRATE_URL is in .env: the owner credentials sit next to the serving process; use it for a migration run, then remove it"
+  if grep -qE '^FLEET_PG_MIGRATE_URL=[^[:space:]]' .env 2>/dev/null; then
+    warn "FLEET_PG_MIGRATE_URL is in .env: the owner credentials sit next to the serving process; use it for a migration run, then remove it"
   fi
   pg_hba_wall_check
 fi
@@ -626,7 +626,7 @@ if [ -n "$MEM" ]; then
 else
   fail "Database: the dashboard could not read the memory count"
 fi
-# A PostgreSQL install started under MARVEEN_PG_ALLOW_NEWER_DATABASE=1 on a schema newer than its build: the running
+# A PostgreSQL install started under FLEET_PG_ALLOW_NEWER_DATABASE=1 on a schema newer than its build: the running
 # dashboard is the truth (the override is read from its process environment only), so the doctor asks its API. No
 # answer (an older dashboard, or one that is down) adds no line: the checks above already report a dashboard that is
 # down. Versions only, never a URL.
@@ -637,7 +637,7 @@ if d.get('backend') == 'pg' and d.get('runningOnNewerDatabase') is True:
     print('database %s, this build ships %s' % (d.get('databaseHighest'), d.get('shippedHighest')))
 " 2>/dev/null)
 if [ -n "$PG_NEWER" ]; then
-  warn "Database: running on a newer database ($PG_NEWER); MARVEEN_PG_ALLOW_NEWER_DATABASE is on"
+  warn "Database: running on a newer database ($PG_NEWER); FLEET_PG_ALLOW_NEWER_DATABASE is on"
 fi
 
 # --- Scheduled tasks ---

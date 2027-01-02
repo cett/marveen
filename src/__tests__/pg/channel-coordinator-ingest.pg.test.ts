@@ -142,8 +142,11 @@ describe('the coordinator boot never migrates', () => {
   it('with the OWNER url configured as the migrate URL, an empty database is refused at the schema step and no table is created', async () => {
     const db = await createPgTestDb({ migrationsDir: await emptyMigrationsDir() })
     made.push(db)
-    vi.stubEnv('MARVEEN_PG_URL', db.appUrl)
-    vi.stubEnv('MARVEEN_PG_MIGRATE_URL', db.ownerUrl)
+    // the provisioning creates the extensions: with them in place the preflight passes, and the refusal is the schema step's
+    await db.pool.query('CREATE EXTENSION unaccent')
+    await db.pool.query('CREATE EXTENSION vector')
+    vi.stubEnv('FLEET_PG_URL', db.appUrl)
+    vi.stubEnv('FLEET_PG_MIGRATE_URL', db.ownerUrl)
     const err = await failure(bootCoordinatorDb())
     expect(err).toBeInstanceOf(PgBootError)
     expect((err as PgBootError).step).toBe('schema')
@@ -154,7 +157,7 @@ describe('the coordinator boot never migrates', () => {
   it('the refusal never carries the connection URL', async () => {
     const db = await createPgTestDb({ migrationsDir: await emptyMigrationsDir() })
     made.push(db)
-    vi.stubEnv('MARVEEN_PG_URL', db.appUrl)
+    vi.stubEnv('FLEET_PG_URL', db.appUrl)
     const err = (await failure(bootCoordinatorDb())) as Error
     expect(err.message).not.toContain(db.appUrl)
   })
@@ -162,7 +165,7 @@ describe('the coordinator boot never migrates', () => {
   it('on a current schema it boots as PostgreSQL, serves the seven functions and closes cleanly (twice)', async () => {
     const db = await createPgTestDb()
     made.push(db)
-    vi.stubEnv('MARVEEN_PG_URL', db.appUrl)
+    vi.stubEnv('FLEET_PG_URL', db.appUrl)
     expect(await bootCoordinatorDb()).toBe('pg')
     const ins = await insertIncomingEvent('telegram', ev(5))
     expect(ins.inserted).toBe(true)

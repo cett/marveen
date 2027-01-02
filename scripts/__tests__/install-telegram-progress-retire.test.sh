@@ -59,7 +59,7 @@ mkplist() {
     </array>
     <key>EnvironmentVariables</key>
     <dict>
-        <key>MARVEEN_ROOT</key>
+        <key>FLEET_ROOT</key>
         <string>$4</string>
     </dict>
 </dict>
@@ -142,7 +142,7 @@ new_install "$INST_A" svc-new
 OWN_REPO_WD="$INST_A/scripts/hooks/telegram_progress_watchdog.py"
 LEGACY_WD="$HOME_C/.claude/hooks/telegram_progress_watchdog.py"
 
-# (a) stale other-id job pointing at THIS install (repo watchdog + MARVEEN_ROOT)
+# (a) stale other-id job pointing at THIS install (repo watchdog + FLEET_ROOT)
 mkplist "$LA/com.svc-old.telegram-progress-watchdog.plist" com.svc-old.telegram-progress-watchdog "$OWN_REPO_WD" "$INST_A"
 # (b) stale other-id job running the shared legacy global copy
 mkplist "$LA/com.svc-legacy.telegram-progress-watchdog.plist" com.svc-legacy.telegram-progress-watchdog "$LEGACY_WD" "$CASE/somewhere"

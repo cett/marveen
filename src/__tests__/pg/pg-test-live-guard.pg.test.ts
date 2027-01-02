@@ -7,7 +7,7 @@
 // can see the imitation. A refused call must issue exactly the guard SELECT: a removed guard call issues the next statement
 // (a lock, a role query) and the cell goes red.
 //
-// The last cell runs the same check on the real server the run was given (MARVEEN_PG_TEST_URL, the throwaway one): it
+// The last cell runs the same check on the real server the run was given (FLEET_PG_TEST_URL, the throwaway one): it
 // passes there, and it is the reason a run pointed at the live cluster stops in globalSetup, before the sweep.
 //
 // The end-to-end check on a server with a database named like the live one stays a manual run, documented in
@@ -106,15 +106,15 @@ describe('entry points refuse a server that holds the live database before any D
   })
 
   it('the global setup refuses before the sweep (only its server check and the guard SELECT)', async () => {
-    const before = process.env.MARVEEN_PG_TEST_URL
-    process.env.MARVEEN_PG_TEST_URL = FAKE_URL
+    const before = process.env.FLEET_PG_TEST_URL
+    process.env.FLEET_PG_TEST_URL = FAKE_URL
     try {
       const sent = spyOnClients(true)
       await expect(setup()).rejects.toBeInstanceOf(PgTestLiveClusterError)
       expect(sent).toEqual(['SELECT 1', GUARD_SQL])
     } finally {
-      if (before === undefined) delete process.env.MARVEEN_PG_TEST_URL
-      else process.env.MARVEEN_PG_TEST_URL = before
+      if (before === undefined) delete process.env.FLEET_PG_TEST_URL
+      else process.env.FLEET_PG_TEST_URL = before
     }
   })
 })

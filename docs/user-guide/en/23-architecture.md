@@ -105,7 +105,7 @@ The `~/.claude/` user home directory holds Claude Code global configuration:
 
 ## Database
 
-The database is PostgreSQL; the serving connection is `MARVEEN_PG_URL`. The schema is built from numbered SQL files in `src/migrations-pg/`. Pending migrations run at startup through the owner connection (`MARVEEN_PG_MIGRATE_URL`); without it the boot only checks the schema and stops when a migration has not been applied. Server and role setup: `docs/pg-provisioning.md`.
+The database is PostgreSQL; the serving connection is `FLEET_PG_URL`. The schema is built from numbered SQL files in `src/migrations-pg/`. Pending migrations run at startup through the owner connection (`FLEET_PG_MIGRATE_URL`); without it the boot only checks the schema and stops when a migration has not been applied. Server and role setup: `docs/pg-provisioning.md`.
 
 ### Table groups
 

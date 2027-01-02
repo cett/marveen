@@ -57,7 +57,7 @@ function runShell(body: string, vars: Record<string, string> = {}, opts: { xtrac
       PATH: `${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
       HOME: dir,
       INSTALL_DIR: installDir,
-      MARVEEN_LANG: 'en',
+      FLEET_LANG: 'en',
       ...vars,
     },
   })

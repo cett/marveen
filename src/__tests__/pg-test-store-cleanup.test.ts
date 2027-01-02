@@ -14,7 +14,7 @@ function runConfigAndExit(exitCode: number): string {
   const probe = join(dir, 'probe.mts')
   writeFileSync(probe, [
     `import cfg from ${JSON.stringify(join(ROOT, 'vitest.pg.config.ts'))}`,
-    'console.log(cfg.test.env.MARVEEN_STORE_DIR)',
+    'console.log(cfg.test.env.FLEET_STORE_DIR)',
     `process.exit(${exitCode})`,
     '',
   ].join('\n'))

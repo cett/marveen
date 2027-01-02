@@ -13,7 +13,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # The sweep runs on the coordinator's behalf: its own admin token (the shared one only if that file
 # is missing), through the wrapper -- the token never goes on a command line. The wrapper also finds
-# the dashboard port (MARVEEN_WEB_PORT, WEB_PORT, this install's .env, then 3420), so none is set here.
+# the dashboard port (FLEET_WEB_PORT, WEB_PORT, this install's .env, then 3420), so none is set here.
 api() { bash "$ROOT/scripts/agent-api.sh" --token main "$@" 2>/dev/null; }
 
 _read_main_agent_id() {
@@ -24,7 +24,7 @@ _read_main_agent_id() {
     val="${val//\"/}"; val="${val//\'/}"
     [[ -n "$val" ]] && { echo "$val"; return; }
   fi
-  echo "marveen"
+  echo "fleetward"
 }
 MAIN_AGENT="${MAIN_AGENT_ID:-$(_read_main_agent_id)}"  # coordinator; excluded from the sweep (has its own heartbeat)
 STAGGER="${1:-60}"           # seconds between agents, avoids a fleet-wide token spike

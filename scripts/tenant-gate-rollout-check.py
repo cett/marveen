@@ -20,8 +20,8 @@ Checks (each line is OK, WARN, FAIL or INFO):
 
 The database-side facts (checks 1, 5 and 6) come from the running dashboard, GET /api/admin/tenant-gate-status,
 so the dashboard must be up; the rest is read from the files on disk. The dashboard base URL is
-MARVEEN_DASHBOARD_BASE, else http://localhost:<WEB_PORT> (environment, then the install's .env, default 3420), and
-the bearer token is the operator's own (<store>/.operator-token; MARVEEN_STORE_DIR overrides the store directory).
+FLEET_DASHBOARD_BASE, else http://localhost:<WEB_PORT> (environment, then the install's .env, default 3420), and
+the bearer token is the operator's own (<store>/.operator-token; FLEET_STORE_DIR overrides the store directory).
 
 Exit code: 0 = no FAIL, 1 = at least one FAIL (or WARN with --strict). Nothing is written anywhere.
 """
@@ -64,8 +64,8 @@ def fetch_status(root, base_url=None):
 
     level is WARN when the dashboard answers but predates the endpoint (the report is then run before the
     restart onto this version, which is the documented first run), FAIL for every other problem."""
-    base = (base_url or os.environ.get("MARVEEN_DASHBOARD_BASE") or "http://localhost:%s" % web_port(root)).rstrip("/")
-    store = os.environ.get("MARVEEN_STORE_DIR") or os.path.join(root, "store")
+    base = (base_url or os.environ.get("FLEET_DASHBOARD_BASE") or "http://localhost:%s" % web_port(root)).rstrip("/")
+    store = os.environ.get("FLEET_STORE_DIR") or os.path.join(root, "store")
     auth = agent_token.resolve(store_dir=store, kind=agent_token.KIND_OPERATOR)
     if not auth.token:
         return None, "cannot read the operator token (%s/.operator-token is missing); issue it with: npm run agent-tokens -- issue-operator" % store, "FAIL"
@@ -217,7 +217,7 @@ def check(root, status, status_error=None, status_level="FAIL"):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=DEFAULT_ROOT, help="project root (default: this checkout)")
-    ap.add_argument("--base-url", default=None, help="dashboard base URL (default: MARVEEN_DASHBOARD_BASE or http://localhost:<WEB_PORT>)")
+    ap.add_argument("--base-url", default=None, help="dashboard base URL (default: FLEET_DASHBOARD_BASE or http://localhost:<WEB_PORT>)")
     ap.add_argument("--strict", action="store_true", help="exit 1 on WARN too")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     args = ap.parse_args()

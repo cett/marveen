@@ -1,4 +1,4 @@
-// The worker launch command carries MARVEEN_AGENT_ID, derived from the worker's own home or session name (never typed by hand).
+// The worker launch command carries FLEET_AGENT_ID, derived from the worker's own home or session name (never typed by hand).
 //
 // The working directory of a worker names nobody, so the hook tooling (agent_token.agent_id_from_env) reads the id the
 // session was launched with. The id comes from the same naming rule workerHomeFor / the session names use:
@@ -48,18 +48,18 @@ describe('workerAgentIdFor', () => {
 })
 
 describe('buildWorkerLaunchCommand', () => {
-  it('exports MARVEEN_AGENT_ID (single-quoted) after the config dir and before the claude launch', () => {
+  it('exports FLEET_AGENT_ID (single-quoted) after the config dir and before the claude launch', () => {
     const c = buildWorkerLaunchCommand(ctx('agent-a-worker', '/home/example/.agent-a-worker'))
-    expect(c).toContain("export MARVEEN_AGENT_ID='agent-a'; ")
-    expect(c.indexOf('export CLAUDE_CONFIG_DIR=')).toBeLessThan(c.indexOf('export MARVEEN_AGENT_ID='))
-    expect(c.indexOf('export MARVEEN_AGENT_ID=')).toBeLessThan(c.indexOf('--dangerously-skip-permissions'))
-    expect(c.indexOf('export MARVEEN_AGENT_ID=')).toBeLessThan(c.indexOf('cd '))
+    expect(c).toContain("export FLEET_AGENT_ID='agent-a'; ")
+    expect(c.indexOf('export CLAUDE_CONFIG_DIR=')).toBeLessThan(c.indexOf('export FLEET_AGENT_ID='))
+    expect(c.indexOf('export FLEET_AGENT_ID=')).toBeLessThan(c.indexOf('--dangerously-skip-permissions'))
+    expect(c.indexOf('export FLEET_AGENT_ID=')).toBeLessThan(c.indexOf('cd '))
   })
 
   it('exports it exactly once and keeps the rest of the line (config dir, cwd, permissions flag)', () => {
     const c = buildWorkerLaunchCommand(ctx('qa-example-worker-fast', '/home/example/.qa-example-worker-fast'))
-    expect(c.split('MARVEEN_AGENT_ID=')).toHaveLength(2)
-    expect(c).toContain("export MARVEEN_AGENT_ID='qa-example'; ")
+    expect(c.split('FLEET_AGENT_ID=')).toHaveLength(2)
+    expect(c).toContain("export FLEET_AGENT_ID='qa-example'; ")
     expect(c).toContain('export CLAUDE_CONFIG_DIR=')
     expect(c).toContain('export DISABLE_AUTOUPDATER=1; ')
     expect(c).toContain("cd '/home/example/.qa-example-worker-fast' && ")
@@ -69,7 +69,7 @@ describe('buildWorkerLaunchCommand', () => {
 
 // X2/B e2: the worker launch command carries the agent-session marker, the value is the session name (as in agent-process-spawn.ts).
 describe('buildWorkerLaunchCommand: the agent-session marker', () => {
-  it('exports MARVEEN_AGENT_SESSION with the session name, single-quoted, once, before the claude launch', () => {
+  it('exports FLEET_AGENT_SESSION with the session name, single-quoted, once, before the claude launch', () => {
     const c = buildWorkerLaunchCommand(ctx('agent-a-worker-fast', '/home/example/.agent-a-worker-fast'))
     expect(c).toContain(`export ${AGENT_SESSION_ENV}='agent-a-worker-fast'; `)
     expect(c.split(`${AGENT_SESSION_ENV}=`)).toHaveLength(2)
@@ -80,7 +80,7 @@ describe('buildWorkerLaunchCommand: the agent-session marker', () => {
   it('the exported name is the SESSION name, not the id derived from the home', () => {
     const c = buildWorkerLaunchCommand(ctx('agent-b-worker', '/home/example/.agent-a-worker'))
     expect(c).toContain(`export ${AGENT_SESSION_ENV}='agent-b-worker'; `)
-    expect(c).toContain("export MARVEEN_AGENT_ID='agent-a'; ")
+    expect(c).toContain("export FLEET_AGENT_ID='agent-a'; ")
   })
 
   it('a session name with a quote is inert (single-quote escaped, no command break)', () => {
@@ -91,7 +91,7 @@ describe('buildWorkerLaunchCommand: the agent-session marker', () => {
 
   it('a shell that runs the exports gives the break-glass guard the marker: the guard refuses on the marker alone', () => {
     const c = buildWorkerLaunchCommand(ctx('agent-a-worker', '/home/example/.agent-a-worker'))
-    const exported = /export MARVEEN_AGENT_SESSION='([^']*)'/.exec(c)?.[1]
+    const exported = /export FLEET_AGENT_SESSION='([^']*)'/.exec(c)?.[1]
     expect(exported).toBe('agent-a-worker')
     // the marker alone (no pane, no ancestry) is enough
     const r = agentSessionGuard({ env: { [AGENT_SESSION_ENV]: exported }, pid: 300, proc: () => undefined, panes: () => [] })

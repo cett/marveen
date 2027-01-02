@@ -8,7 +8,7 @@
 //               and a CHECK that the schema is current. NEVER a migration: the dashboard owns the schema, and a coordinator
 //               that starts before it on a database that is behind refuses to boot with the step named, it does not create
 //               tables. The empty migrate URL is the whole point of this file: without it bootPgBackend would take
-//               MARVEEN_PG_MIGRATE_URL (the OWNER role) from the install .env and run DDL as the owner from this process.
+//               FLEET_PG_MIGRATE_URL (the OWNER role) from the install .env and run DDL as the owner from this process.
 //
 // The URL is resolved the way the dashboard resolves it (secret mount, process environment, the install's .env: db/pg/url.ts);
 // the bootstrap (channel-coordinator.ts) has already moved it out of process.env. Nothing here reads or logs it.

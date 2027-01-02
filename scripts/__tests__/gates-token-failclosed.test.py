@@ -74,7 +74,7 @@ def run_gate(root, script, payload):
     cwd = os.path.join(root, "agents", "agent-a")
     env = dict(os.environ, WEB_PORT="1")  # nothing listens there: the dashboard is unreachable
     env.pop("MAIN_AGENT_ID", None)
-    env.pop("MARVEEN_AGENT_TOKEN_FILE", None)
+    env.pop("FLEET_AGENT_TOKEN_FILE", None)
     r = subprocess.run([sys.executable, os.path.join(root, "scripts", "hooks", script)],
                        input=json.dumps(dict(payload, cwd=cwd)), env=env, cwd=cwd,
                        capture_output=True, text=True, timeout=30)

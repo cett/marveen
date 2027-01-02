@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { RouteContext } from '../web/routes/types.js'
 import { applyRbacGate } from '../web/authz.js'
 import { ALL_ROLES, hasPermission, resolveRequiredPermission, type Role } from '../web/rbac.js'
-import { NON_ADMIN_MARVEEN_FIELDS, NON_ADMIN_SETTING_KEYS, NON_ADMIN_SETTING_ROW_FIELDS, pickFields } from '../web/non-admin-views.js'
+import { NON_ADMIN_FLEET_FIELDS, NON_ADMIN_SETTING_KEYS, NON_ADMIN_SETTING_ROW_FIELDS, pickFields } from '../web/non-admin-views.js'
 import * as marveen from '../web/routes/main-agent.js'
 import * as settings from '../web/routes/settings.js'
 import * as registry from '../config-registry.js'
@@ -71,7 +71,7 @@ describe('GET /api/main-agent', () => {
     const full = (await get('marveen', 'admin')).body
     const r = await get('marveen', role)
     expect(r.status).toBe(200)
-    expect(Object.keys(r.body).sort()).toEqual([...NON_ADMIN_MARVEEN_FIELDS].filter((f) => f in full).sort())
+    expect(Object.keys(r.body).sort()).toEqual([...NON_ADMIN_FLEET_FIELDS].filter((f) => f in full).sort())
     expect(r.body['agentId']).toBe(full['agentId'])
     expect(r.body['brandName']).toBe(full['brandName'])
   })
@@ -87,7 +87,7 @@ describe('GET /api/main-agent', () => {
 
   it('the allowlist is a subset of what the admin response actually has (no dead entries)', async () => {
     const full = (await get('marveen', 'admin')).body
-    for (const f of NON_ADMIN_MARVEEN_FIELDS) expect(full, f).toHaveProperty(f)
+    for (const f of NON_ADMIN_FLEET_FIELDS) expect(full, f).toHaveProperty(f)
   })
 })
 
