@@ -156,6 +156,10 @@ case "$ME" in
       shift
     done
     say "psql user=$U db=$D sql=${SQL:-file:$F} PGPASSFILE=${PGPASSFILE:-unset}"
+    if [ "$U" = sa ] && [ -s "$ST/bad-su" ]; then # one line per login that fails
+      sed 1d "$ST/bad-su" > "$ST/bad-su.new"; mv "$ST/bad-su.new" "$ST/bad-su"
+      echo "fake superuser login failure" >&2; exit 2
+    fi
     [ -f "$ST/badlogin" ] && [ "$U" = marveen_app ] && { echo "fake login failure" >&2; exit 2; }
     [ -n "${PGPASSFILE:-}" ] && [ -f "$PGPASSFILE" ] && cat "$PGPASSFILE" >> "$ST/calls.log"
     case "$SQL" in
@@ -227,7 +231,7 @@ reset_cell() { # fresh journal, fresh state, live repo back at develop (C0), cle
     if [ -f "$f" ]; then kill "$(cat "$f")" 2>/dev/null || true; fi
   done
   rm -rf "$BK"; mkdir -p "$BK"
-  rm -f "$ST/dash-listener" "$ST/badlogin" "$ST/note2" "$ST/calls.log" "$ST/fail" "$ST/killdriver" "$ST/blocker" "$ST/note" "$ST/sched-hit" "$ST/sched-fail" "$ST/listener" "$ST/loaded" "$ST/disabled"
+  rm -f "$ST/dash-listener" "$ST/bad-su" "$ST/badlogin" "$ST/note2" "$ST/calls.log" "$ST/fail" "$ST/killdriver" "$ST/blocker" "$ST/note" "$ST/sched-hit" "$ST/sched-fail" "$ST/listener" "$ST/loaded" "$ST/disabled"
   echo OLD > "$ST/state"
   printf 'marveen\nmarveen_drill_tpl\n' > "$ST/dbs"
   printf 'com.fixture.dashboard\ncom.fixture.channels\ncom.fixture.channel-watchdog\ncom.fixture.channel-keepalive-probe\ncom.fixture.telegram-progress-watchdog\n' > "$ST/loaded"
@@ -405,6 +409,7 @@ check "SIGTERM cell: the driver of this fixture holds the lock" "$([ -n "$dpid" 
 wait "$djob" 2>/dev/null || true
 sleep 2
 check "SIGTERM to the driver stops the trial server (listener file gone)" "$([ ! -f "$ST/listener" ] && echo yes || echo no)"
+check "SIGTERM cell: the next command is on the terminal" "$(has "$ROOT/out.txt" "window-driver.sh back")"
 check "SIGTERM cell: the trial process is gone" "$([ -n "$tpid" ] && kill -0 "$tpid" 2>/dev/null && echo no || echo yes)"
 check "SIGTERM cell: the passfile is gone" "$([ ! -e "$BK/window.pgpass" ] && echo yes || echo no)"
 check "SIGTERM cell: another driver run on the machine is not signalled" "$(kill -0 "$BYSTANDER" 2>/dev/null && echo yes || echo no)"
@@ -528,6 +533,48 @@ echo UNKNOWN > "$ST/state"
 drv "$(input_of SUPW)" back; cell "back: an UNKNOWN state refuses" 1
 check "back UNKNOWN: the database names are unchanged (no rename, no drop)" "$([ "$(cat "$ST/dbs" | sort | paste -sd, -)" = "marveen,marveen_drill_tpl" ] && echo yes || echo no)"
 check "back UNKNOWN: the refusal names the state" "$(has "$OUT" "state 'UNKNOWN'")"
+
+# a mistyped superuser password is asked again, and never ends in the advice to restore by hand
+reset_cell
+drv "$(input_of SUPW igen)" check
+echo dump > "$ST/fail"
+drv "$(input_of SUPW OWN APP cutover rendben)" cutover
+rm -f "$ST/fail"
+cp "$ST/dbs" "$ROOT/dbs.before"
+printf 'x\nx\nx\n' > "$ST/bad-su"
+drv "$(input_of BAD BAD BAD)" back; cell "back: three failed superuser logins refuse" 1
+check "back bad login: the message names the login" "$(has "$OUT" "no superuser login after 3 tries: nothing was changed")"
+check "back bad login: no advice to restore by hand" "$(grep -q 'R-B' "$OUT" && echo no || echo yes)"
+check "back bad login: the databases are unchanged" "$(cmp -s "$ST/dbs" "$ROOT/dbs.before" && echo yes || echo no)"
+check "back bad login: the passfile is gone" "$([ ! -e "$BK/window.pgpass" ] && echo yes || echo no)"
+echo x > "$ST/bad-su"
+drv "$(input_of BAD SUPW)" back; cell "back: the second try with the right password closes the run" 0
+check "back second try: the run is closed" "$(has "$OUT" "OK back: the run is closed")"
+
+reset_cell
+drv "$(input_of SUPW igen)" check
+echo dump > "$ST/fail"
+drv "$(input_of SUPW OWN APP cutover rendben)" cutover
+rm -f "$ST/fail"
+: > "$ST/state"
+drv "$(input_of SUPW)" back; cell "back: an unreadable state stops" 1
+check "back unreadable state: says to run back again" "$(has "$OUT" "the database state could not be read")"
+check "back unreadable state: no advice to restore by hand" "$(grep -q 'R-B' "$OUT" && echo no || echo yes)"
+# a run folder that takes no more writes (a full disk) must not hide the reason and the next command
+chmod 444 "$BK"/window/driver/drv-*/steps "$BK"/window/driver/drv-*/failed.txt
+drv "$(input_of SUPW)" back; cell "back: stops when the run folder takes no writes" 1
+check "no-write cell: the reason is on the terminal" "$(has "$OUT" "FAILED step=back: the database state could not be read")"
+check "no-write cell: the next command is on the terminal" "$(has "$OUT" "window-driver.sh back")"
+chmod 644 "$BK"/window/driver/drv-*/steps "$BK"/window/driver/drv-*/failed.txt
+# a lock left by a reboot whose PID belongs to another process now: the refusal says how to go on
+sleep 300 >/dev/null 2>&1 & OTHER=$!
+mkdir -p "$BK/window/driver/lock"; echo "$OTHER" > "$BK/window/driver/lock/pid"
+echo OLD > "$ST/state"
+drv "$(input_of SUPW)" back; cell "back: a held lock refuses" 1
+check "held lock: the refusal names the folder to remove" "$(has "$OUT" "remove $BK/window/driver/lock")"
+kill "$OTHER" 2>/dev/null || true
+rm -rf "$BK/window/driver/lock"
+drv "$(input_of SUPW)" back; cell "back: runs again once the lock is gone" 0
 
 # contract: the strings the driver expects are the strings the real scripts print
 check "contract: window-units.sh prints OK window-units stop and start" "$(grep -q 'WIN_NAME="window-units.sh"' "$DIR/cutover/window-units.sh" && grep -q 'win_ok "window-units stop"' "$DIR/cutover/window-units.sh" && grep -q 'win_ok "window-units start"' "$DIR/cutover/window-units.sh" && echo yes || echo no)"

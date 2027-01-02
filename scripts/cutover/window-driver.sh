@@ -55,15 +55,18 @@ state_of() { # id -> last recorded state
 }
 begin() { jrn "$1" started; echo "== step $1: $2"; }
 pass() { jrn "$1" passed; echo "OK step=$1"; }
-fail_step() { # id reason: the reason is kept in the run folder too
-  jrn "$1" failed
-  if [ -n "$DRV" ] && [ -d "$DRV" ]; then echo "$1: $2" >> "$DRV/failed.txt"; fi
+SAID=0 # 1 once the owner was told what to do next
+fail_step() { # id reason: the terminal first, then the run folder, where a full disk may refuse the write
   echo "FAILED step=$1: $2" >&2
   echo "next: bash $0 back" >&2
+  SAID=1
+  jrn "$1" failed || true
+  if [ -n "$DRV" ] && [ -d "$DRV" ]; then echo "$1: $2" >> "$DRV/failed.txt" || true; fi
   exit 1
 }
 refuse() { # reason
   echo "FAILED step=refuse: $1" >&2
+  SAID=1
   exit 1
 }
 
@@ -105,7 +108,7 @@ lock() {
   local p=""
   p="$(cat "$DRV_ROOT/lock/pid" 2>/dev/null || true)"
   if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
-    refuse "another driver run is active (pid $p)"
+    refuse "another driver run is active (pid $p). See what it is: ps -p $p -o command= ; only if that is not window-driver.sh (after a reboot), remove $DRV_ROOT/lock and give the same command again"
   fi
   rm -rf "$DRV_ROOT/lock"
   mkdir "$DRV_ROOT/lock" && echo $$ > "$DRV_ROOT/lock/pid" && LOCKED=1
@@ -119,7 +122,12 @@ keep_awake() { # the machine stays awake while the driver runs; cleanup ends thi
   AWAKE=$!
 }
 cleanup() { # EXIT, INT, TERM, HUP all come here. Signals are ignored meanwhile. Only the lock holder touches the passfile
+  local rc=$?
   trap '' INT TERM HUP
+  # an exit nobody explained (a signal, a full disk) in an open window run: the next command is back
+  if [ "$rc" != 0 ] && [ "$SAID" = 0 ] && [ -n "$DRV" ] && [ -f "$DRV/run.txt" ]; then
+    { echo "STOPPED (exit $rc). If the lines above name no reason, check the free disk space first."; echo "next: bash $0 back"; } >&2 || true
+  fi
   if [ "$LOCKED" = 1 ]; then
     rm -f "$PF" "$PF.new"
     if [ -n "$DRV" ] && [ -f "$DRV/trial.pid" ]; then stop_trial; fi
@@ -156,18 +164,24 @@ write_pf() { # superuser-pw [owner-pw app-pw]: one line per role, any database
   chmod 600 "$PF.new"
   mv "$PF.new" "$PF"
 }
+prompt_superuser() { # the login is tried at once: a typing error must not look like an unknown database state later
+  local i err
+  for i in 1 2 3; do
+    printf 'superuser password: ' >&2; IFS= read -rs SUPW || true; echo >&2
+    if [ -z "$SUPW" ]; then refuse "an empty password was typed"; fi
+    write_pf "$SUPW"
+    if err="$(su_sql 'select current_user' 2>&1 >/dev/null)"; then return 0; fi
+    echo "superuser login failed (try $i of 3): a wrong password, or PostgreSQL does not run on port $PORT" >&2
+    printf '%s\n' "$err" | head -3 | sed 's/^/  psql: /' >&2
+  done
+  refuse "no superuser login after 3 tries: nothing was changed. Check that PostgreSQL runs, then give the same command again"
+}
 prompt_passwords() { # cutover and start need all three; back needs only the superuser
-  local ans=""
-  printf 'superuser password: ' >&2; IFS= read -rs SUPW || true; echo >&2
+  prompt_superuser
   printf 'owner password (marveen_owner and fleet_owner): ' >&2; IFS= read -rs OWNPW || true; echo >&2
   printf 'app password (marveen_app and fleet_app): ' >&2; IFS= read -rs APPPW || true; echo >&2
   if [ -z "$SUPW" ] || [ -z "$OWNPW" ] || [ -z "$APPPW" ]; then refuse "an empty password was typed"; fi
   write_pf "$SUPW" "$OWNPW" "$APPPW"
-}
-prompt_superuser() {
-  printf 'superuser password: ' >&2; IFS= read -rs SUPW || true; echo >&2
-  if [ -z "$SUPW" ]; then refuse "an empty password was typed"; fi
-  write_pf "$SUPW"
 }
 
 # ---------- database and state observation ----------
@@ -776,7 +790,8 @@ cmd_back() {
   observe_state "$obs_db" back
   case "$OBS_STATE" in
     OLD|CONVERTED) ;;
-    *) fail_step back "state '${OBS_STATE:-missing}' is neither OLD nor CONVERTED: nothing changed, R-B by hand (v5)" ;;
+    "") fail_step back "the database state could not be read (out/observe-back.txt): no database or file was restored. Run back again; if it stops here again, send that file" ;;
+    *) fail_step back "state '$OBS_STATE' is neither OLD nor CONVERTED: nothing changed, R-B by hand (v5)" ;;
   esac
   if any_unit_loaded; then
     run bk-stop env WIN_LABEL_PREFIX="$PFX" PGPASSFILE="$PF" bash "$W/window-units.sh" stop --home "$HOMEDIR" --host "$DBHOST" --port "$PORT" --superuser "$SU" --apply \
@@ -841,7 +856,8 @@ cmd_back() {
   expect bk-start '^OK window-units\.sh window-units start'
   verify_labels back
   if [ -n "${CLAUDE_HOOK_FAILED:-}" ]; then
-    echo "NOT FULLY RESTORED: these ~/.claude/hooks files were not put back:$CLAUDE_HOOK_FAILED. The other restores ran. The run stays open: fix the cause, then run back again." >&2
+    SAID=1
+    echo "NOT FULLY RESTORED:these ~/.claude/hooks files were not put back:$CLAUDE_HOOK_FAILED. The other restores ran. The run stays open: fix the cause, then run back again." >&2
     exit 1
   fi
   touch "$DRV/backed" "$DRV/closed"

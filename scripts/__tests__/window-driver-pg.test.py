@@ -1064,6 +1064,22 @@ class WindowDriverRealPg(unittest.TestCase):
         self.assert_old_installation(booted=True)  # the trial server had booted
         self.assert_no_password_left()
 
+    def test_9_back_with_a_mistyped_password(self):
+        """A wrong superuser password in `back` is asked again and changes nothing; the right one then finishes."""
+        self.check()
+        self.cutover()
+        names = self.w.databases()
+        d = self.drive('back')
+        for _ in range(3):
+            d.answer('superuser password: ', 'mistyped')
+        self.assertNotEqual(d.finish(), 0)
+        self.assertIn('no superuser login after 3 tries: nothing was changed', d.text)
+        self.assertNotIn('R-B', d.text)
+        self.assertEqual(self.w.databases(), names)
+        self.back()
+        self.assert_old_installation(booted=True)
+        self.assert_no_password_left()
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
