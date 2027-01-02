@@ -8,7 +8,7 @@
 --   - DEFAULT 'marveen' removed from memories.agent_id and idea_box.source (the writer names the agent explicitly);
 --   - the egress allowlist seeds the GitHub hosts only, the operator adds the rest.
 -- The seed block is the only seed of a new install.
--- Existing installs do not run this file: they keep the old chain (see the cutover notes in docs/pg-provisioning.md).
+-- An existing install does not run this file again: its schema_version already records version 1.
 
 --
 --
