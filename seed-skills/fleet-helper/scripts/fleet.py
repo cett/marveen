@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ClaudeClaw fleet helper - shared, deterministic plumbing so agents don't burn
+Fleetward fleet helper - shared, deterministic plumbing so agents don't burn
 tokens hand-rolling curl/SQL/escaping in the model.
 
 Covers: dashboard API auth (the calling agent's own token, resolved through the install's

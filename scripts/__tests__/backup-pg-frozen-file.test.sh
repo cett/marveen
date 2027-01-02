@@ -62,7 +62,7 @@ run_backup() {
   esac
   (cd "$r" && env -i "${envs[@]}" bash scripts/backup.sh 2>&1)
 }
-newest() { ls -1t "$1"/backups/claudeclaw-*.tar.gz 2>/dev/null | head -1; }
+newest() { ls -1t "$1"/backups/fleet-archive-*.tar.gz 2>/dev/null | head -1; }
 sha_wal() { sha_of "$1/store/claudeclaw.db-wal"; }
 
 for layer in env file marker; do
@@ -91,11 +91,11 @@ done
 
 # B2: no PostgreSQL layer, the same file: refused before anything is written or pruned
 R="$(mkrepo b2)"; : > "$SHIM_LOG"
-mkdir -p "$R/backups"; printf 'old\n' > "$R/backups/claudeclaw-20200101-000000.tar.gz"
+mkdir -p "$R/backups"; printf 'old\n' > "$R/backups/fleet-archive-20200101-000000.tar.gz"
 DB_BEFORE="$(sha_of "$R/store/claudeclaw.db")"; WAL_BEFORE="$(sha_wal "$R")"
 OUT="$(BACKUP_KEEP=1 run_backup "$R" none)"; RC=$?
 [[ $RC -eq 2 ]] && grep -q 'ABORT -- store/claudeclaw.db exists' <<<"$OUT" && pass "B2: no PostgreSQL layer: refused with exit 2" || fail "B2 refusal" "exit 2 with ABORT" "exit $RC: $(tail -c 300 <<<"$OUT")"
-[[ "$(ls "$R/backups")" == "claudeclaw-20200101-000000.tar.gz" ]] && pass "B2: nothing written, nothing pruned" || fail "B2 side effect" "the one old archive" "$(ls "$R/backups" | tr '\n' ' ')"
+[[ "$(ls "$R/backups")" == "fleet-archive-20200101-000000.tar.gz" ]] && pass "B2: nothing written, nothing pruned" || fail "B2 side effect" "the one old archive" "$(ls "$R/backups" | tr '\n' ' ')"
 [[ "$(grep -c '^sqlite3' "$SHIM_LOG")" == "0" ]] && pass "B2: the sqlite3 shim logged ZERO calls" || fail "B2 sqlite3 calls" "0" "$(head -2 "$SHIM_LOG" | tr '\n' '|')"
 [[ "$(sha_of "$R/store/claudeclaw.db")" == "$DB_BEFORE" && "$(sha_wal "$R")" == "$WAL_BEFORE" ]] && pass "B2: the frozen file and its -wal are byte-identical" || fail "B2 frozen file" "same SHA-256" "changed"
 

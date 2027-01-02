@@ -358,7 +358,7 @@ The archive has two groups:
 
 ### Vault master key
 
-`store/vault.json` is encrypted; the master key lives in the macOS Keychain (item `com.marveen.vault` / `master-key`) or, as a fallback, in `store/.vault-key`. The key is deliberately **not** in the archive: anyone holding the archive and the key can decrypt the vault. `backup.sh` writes it to `backups/claudeclaw-YYYYMMDD-HHMMSS.vault-key` (0600). **Store that file somewhere other than the archive** (a different disk or a password manager). If no key can be found at backup time, the backup still completes and prints a warning -- the vault in that archive cannot be decrypted. To restore the key: copy the file to `store/.vault-key` (`chmod 600`), or import it into the Keychain without putting the key on a command line (arguments are visible to other processes via `ps`): run `security add-generic-password -U -s com.marveen.vault -a master-key -w` with `-w` as the last option and no value, and paste the key when it prompts.
+`store/vault.json` is encrypted; the master key lives in the macOS Keychain (item `com.marveen.vault` / `master-key`) or, as a fallback, in `store/.vault-key`. The key is deliberately **not** in the archive: anyone holding the archive and the key can decrypt the vault. `backup.sh` writes it to `backups/fleet-archive-YYYYMMDD-HHMMSS.vault-key` (0600). **Store that file somewhere other than the archive** (a different disk or a password manager). If no key can be found at backup time, the backup still completes and prints a warning -- the vault in that archive cannot be decrypted. To restore the key: copy the file to `store/.vault-key` (`chmod 600`), or import it into the Keychain without putting the key on a command line (arguments are visible to other processes via `ps`): run `security add-generic-password -U -s com.marveen.vault -a master-key -w` with `-w` as the last option and no value, and paste the key when it prompts.
 
 `scripts/verify-restore.sh <archive>` checks the files of an archive: checksum, gzip and tar integrity, the `MANIFEST.txt` with its `database: not included` line, no vault key and no agent, operator or shared dashboard token file inside, and a warning when `vault.json` is archived but the `.vault-key` sidecar is not next to it. It ends with the token steps below. It takes no option (an option is a usage error) and it says nothing about the data: that is proven by `scripts/pg-restore-drill.sh` (below). An archive made by an older build that holds a SQLite database ends `NOT VERIFIED` with exit 3; check it with the `last-sqlite-build` tag.
 
@@ -366,11 +366,11 @@ The archive has two groups:
 
 ```bash
 # 1. Inspect
-tar -tzf backups/claudeclaw-20260101-120000.tar.gz | head -20
+tar -tzf backups/fleet-archive-20260101-120000.tar.gz | head -20
 
 # 2. Extract to a temporary directory first
 mkdir /tmp/restore
-tar -xpzf backups/claudeclaw-20260101-120000.tar.gz -C /tmp/restore
+tar -xpzf backups/fleet-archive-20260101-120000.tar.gz -C /tmp/restore
 
 # 3. Copy back to project root and home
 cp -a /tmp/restore/repo/. ./
@@ -444,10 +444,10 @@ done
 
 ```bash
 # macOS
-shasum -a 256 -c backups/claudeclaw-20260101-120000.sha256
+shasum -a 256 -c backups/fleet-archive-20260101-120000.sha256
 
 # Linux
-sha256sum -c backups/claudeclaw-20260101-120000.sha256
+sha256sum -c backups/fleet-archive-20260101-120000.sha256
 ```
 
 ## Logs

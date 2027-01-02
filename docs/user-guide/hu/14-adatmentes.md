@@ -29,7 +29,7 @@ Parancssorból ugyanez a szkript futtatható a telepítési könyvtárban:
 bash scripts/backup.sh
 ```
 
-Az archívum a `backups/` könyvtárba kerül `claudeclaw-YYYYMMDD-HHMMSS.tar.gz` néven, SHA-256 sidecar fájllal (`.sha256`). Ha van vault, a mesterkulcsa a `claudeclaw-YYYYMMDD-HHMMSS.vault-key` fájlba kerül (0600 mód). Ezt a fájlt az archívumtól külön tárold: lásd [Vault mesterkulcs](22-uzemeltetes.md#vault-mesterkulcs).
+Az archívum a `backups/` könyvtárba kerül `fleet-archive-YYYYMMDD-HHMMSS.tar.gz` néven, SHA-256 sidecar fájllal (`.sha256`). Ha van vault, a mesterkulcsa a `fleet-archive-YYYYMMDD-HHMMSS.vault-key` fájlba kerül (0600 mód). A régebbi build `claudeclaw-YYYYMMDD-HHMMSS.tar.gz` néven írt archívumai is megmaradnak: listázzák, ellenőrzik, az archívumszámba beleszámítanak, és együtt törlődnek az újakkal. Ezt a fájlt az archívumtól külön tárold: lásd [Vault mesterkulcs](22-uzemeltetes.md#vault-mesterkulcs).
 
 ---
 

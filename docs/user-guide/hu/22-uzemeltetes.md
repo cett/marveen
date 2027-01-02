@@ -358,7 +358,7 @@ Az archívum két csoportból áll:
 
 ### Vault mesterkulcs
 
-A `store/vault.json` titkosított; a mesterkulcs a macOS Keychainben van (`com.marveen.vault` / `master-key` elem), tartaléknak a `store/.vault-key` fájlban. A kulcs szándékosan **nincs** az archívumban: aki az archívumot és a kulcsot is birtokolja, feloldja a vaultot. A `backup.sh` a `backups/claudeclaw-YYYYMMDD-HHMMSS.vault-key` fájlba írja (0600). **Ezt a fájlt az archívumtól máshol tárold** (másik lemez vagy jelszókezelő). Ha a mentéskor nem található kulcs, a mentés lefut és figyelmeztet -- az abban az archívumban lévő vault nem fejthető vissza. Kulcs visszaállítása: másold a fájlt `store/.vault-key` néven (`chmod 600`), vagy importáld a Keychainbe úgy, hogy a kulcs ne kerüljön parancssorba (az argumentumok `ps`-sel más folyamatoknak is látszanak): futtasd a `security add-generic-password -U -s com.marveen.vault -a master-key -w` parancsot `-w` utolsó kapcsolóval, érték nélkül, és a kérésre illeszd be a kulcsot.
+A `store/vault.json` titkosított; a mesterkulcs a macOS Keychainben van (`com.marveen.vault` / `master-key` elem), tartaléknak a `store/.vault-key` fájlban. A kulcs szándékosan **nincs** az archívumban: aki az archívumot és a kulcsot is birtokolja, feloldja a vaultot. A `backup.sh` a `backups/fleet-archive-YYYYMMDD-HHMMSS.vault-key` fájlba írja (0600). **Ezt a fájlt az archívumtól máshol tárold** (másik lemez vagy jelszókezelő). Ha a mentéskor nem található kulcs, a mentés lefut és figyelmeztet -- az abban az archívumban lévő vault nem fejthető vissza. Kulcs visszaállítása: másold a fájlt `store/.vault-key` néven (`chmod 600`), vagy importáld a Keychainbe úgy, hogy a kulcs ne kerüljön parancssorba (az argumentumok `ps`-sel más folyamatoknak is látszanak): futtasd a `security add-generic-password -U -s com.marveen.vault -a master-key -w` parancsot `-w` utolsó kapcsolóval, érték nélkül, és a kérésre illeszd be a kulcsot.
 
 A `scripts/verify-restore.sh <archívum>` az archívum fájljait ellenőrzi: ellenőrzőösszeg, gzip- és tar-épség, a `MANIFEST.txt` a `database: not included` sorral, nincs benne vault-kulcs és ágens-, operátor- vagy közös dashboard-token fájl, és figyelmeztet, ha a `vault.json` benne van, de a `.vault-key` sidecar nincs mellette. A végén kiírja az alábbi token-lépéseket. Kapcsolója nincs (kapcsolóra a használati sort írja ki), és az adatról nem állít semmit: azt a `scripts/pg-restore-drill.sh` bizonyítja (lásd `docs/pg-provisioning.md`, "The weekly restore drill"). Egy frissített telepítésen még lehet olyan feladat, amely a megszűnt `restore-drill.sh`-t futtatja (a régi, magától települt `weekly-restore-drill`). Csak akkor töröld, ha a parancsa még a `restore-drill.sh`-t nevezi meg; az azonos nevű, a `pg-restore-drill.sh`-t futtató feladat marad. A régebbi build SQLite-adatbázist tartalmazó archívuma `NOT VERIFIED`, kilépési kód 3; azt a `last-sqlite-build` címkével ellenőrizd.
 
@@ -366,14 +366,14 @@ A `scripts/verify-restore.sh <archívum>` az archívum fájljait ellenőrzi: ell
 
 ```bash
 # 1. Ellenőrzés
-tar -tzf backups/claudeclaw-20260101-120000.tar.gz | head -20
+tar -tzf backups/fleet-archive-20260101-120000.tar.gz | head -20
 
 # 2. Ideiglenes könyvtárba kicsomagolás (ellenőrzéshez)
 mkdir /tmp/restore
-tar -xpzf backups/claudeclaw-20260101-120000.tar.gz -C /tmp/restore
+tar -xpzf backups/fleet-archive-20260101-120000.tar.gz -C /tmp/restore
 
 # 3. Visszaállítás a projekt könyvtárba
-tar -xpzf backups/claudeclaw-20260101-120000.tar.gz \
+tar -xpzf backups/fleet-archive-20260101-120000.tar.gz \
   -C /tmp/restore && \
   cp -a /tmp/restore/repo/. ./ && \
   cp -a /tmp/restore/home/. ~/
@@ -445,10 +445,10 @@ done
 
 ```bash
 # macOS
-shasum -a 256 -c backups/claudeclaw-20260101-120000.sha256
+shasum -a 256 -c backups/fleet-archive-20260101-120000.sha256
 
 # Linux
-sha256sum -c backups/claudeclaw-20260101-120000.sha256
+sha256sum -c backups/fleet-archive-20260101-120000.sha256
 ```
 
 ## Naplók

@@ -29,7 +29,7 @@ From the command line, run the same script from the install directory:
 bash scripts/backup.sh
 ```
 
-The archive is written to `backups/` as `claudeclaw-YYYYMMDD-HHMMSS.tar.gz`, with a SHA-256 sidecar file (`.sha256`). When a vault exists, its master key is written beside it as `claudeclaw-YYYYMMDD-HHMMSS.vault-key` (mode 0600). Store that file somewhere other than the archive: see [Vault master key](22-operations.md#vault-master-key).
+The archive is written to `backups/` as `fleet-archive-YYYYMMDD-HHMMSS.tar.gz`, with a SHA-256 sidecar file (`.sha256`). When a vault exists, its master key is written beside it as `fleet-archive-YYYYMMDD-HHMMSS.vault-key` (mode 0600). Archives made by an older build are named `claudeclaw-YYYYMMDD-HHMMSS.tar.gz`; they are listed, verified, counted against the retention count and pruned together with the new ones. Store that file somewhere other than the archive: see [Vault master key](22-operations.md#vault-master-key).
 
 ---
 

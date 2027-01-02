@@ -60,8 +60,8 @@ run_in() {
 # A2: blank and absent layers, a SQLite file in the store: refused before anything is written or pruned. The two seeded
 # archives and BACKUP_KEEP=1 make a retention run visible.
 mkdir -p "$SETUP/backups"
-printf 'old\n' > "$SETUP/backups/claudeclaw-20200101-000000.tar.gz"
-printf 'older\n' > "$SETUP/backups/claudeclaw-20190101-000000.tar.gz"
+printf 'old\n' > "$SETUP/backups/fleet-archive-20200101-000000.tar.gz"
+printf 'older\n' > "$SETUP/backups/fleet-archive-20190101-000000.tar.gz"
 BEFORE="$(ls "$SETUP/backups" | tr '\n' ' ')"
 for layer in blank none; do
   OUT="$(BACKUP_KEEP=1 run_in "$layer" backup.sh)"; RC=$?
@@ -73,7 +73,7 @@ done
 for layer in mount env file marker markerenv; do
   rm -rf "$SETUP/backups"
   OUT="$(run_in "$layer" backup.sh)"; RC=$?
-  A="$(ls -1t "$SETUP"/backups/claudeclaw-*.tar.gz 2>/dev/null | head -1)"
+  A="$(ls -1t "$SETUP"/backups/fleet-archive-*.tar.gz 2>/dev/null | head -1)"
   LIST="$(tar -tzf "$A" 2>/dev/null)"
   MAN="$(tar -xzOf "$A" MANIFEST.txt 2>/dev/null)"
   if [[ $RC -eq 0 && -n "$A" ]]; then pass "A3: $layer layer: backup exits 0 and writes an archive"; else fail "A3 $layer backup" "exit 0 and an archive" "exit $RC: $(head -c 200 <<<"$OUT")"; fi

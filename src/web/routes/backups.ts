@@ -25,19 +25,33 @@ interface BackupEntry {
   dump: { name: string; size: number } | null
 }
 
+// Archives are named fleet-archive-<stamp>.tar.gz. Older builds wrote claudeclaw-<stamp>.tar.gz: both are listed, verified,
+// deleted and counted the same way. The stamp is the only part the two names share.
+const ARCHIVE_NAME = /^(?:fleet-archive|claudeclaw)-(\d{8}-\d{6})\.tar\.gz$/
+
+function archiveStamp(name: string): string {
+  const m = name.match(ARCHIVE_NAME)
+  return m ? m[1] : ''
+}
+
 // The dump and its sidecar share the archive's stamp. The stamp comes from a name that already matched the archive
 // pattern, so the paths stay inside BACKUP_DIR.
 function dumpNames(archiveName: string): { dump: string; sidecar: string } {
-  const stamp = archiveName.slice('claudeclaw-'.length, -'.tar.gz'.length)
+  const stamp = archiveStamp(archiveName)
   return { dump: `fleet-${stamp}.dump`, sidecar: `fleet-${stamp}.dump.sha256` }
 }
 
 function listBackups(): BackupEntry[] {
   if (!existsSync(BACKUP_DIR)) return []
+  // Newest first by the stamp (fixed width, so the text order is the time order), whatever prefix the name has.
   const files = readdirSync(BACKUP_DIR)
-    .filter((f) => f.match(/^claudeclaw-\d{8}-\d{6}\.tar\.gz$/))
-    .sort()
-    .reverse()
+    .filter((f) => ARCHIVE_NAME.test(f))
+    .sort((a, b) => {
+      const sa = archiveStamp(a)
+      const sb = archiveStamp(b)
+      if (sa !== sb) return sa < sb ? 1 : -1
+      return a < b ? 1 : a > b ? -1 : 0
+    })
 
   return files.map((name) => {
     const path = join(BACKUP_DIR, name)
@@ -90,7 +104,7 @@ export async function tryHandleBackups(ctx: RouteContext): Promise<boolean> {
   if (deleteMatch && method === 'DELETE') {
     const name = decodeURIComponent(deleteMatch[1])
     // Reject path traversal: name must match the archive filename pattern exactly.
-    if (!name.match(/^claudeclaw-\d{8}-\d{6}\.tar\.gz$/)) {
+    if (!ARCHIVE_NAME.test(name)) {
       json(res, { error: 'invalid_value', field: 'name', hint: 'Invalid archive name' }, 400)
       return true
     }
@@ -118,7 +132,7 @@ export async function tryHandleBackups(ctx: RouteContext): Promise<boolean> {
   const verifyMatch = path.match(/^\/api\/backups\/([^/]+)\/verify$/)
   if (verifyMatch && method === 'POST') {
     const name = decodeURIComponent(verifyMatch[1])
-    if (!name.match(/^claudeclaw-\d{8}-\d{6}\.tar\.gz$/)) {
+    if (!ARCHIVE_NAME.test(name)) {
       json(res, { error: 'invalid_value', field: 'name', hint: 'Invalid archive name' }, 400)
       return true
     }

@@ -60,16 +60,16 @@ PGSTUB
   for ((i = 1; i <= $2; i++)); do
     local stamp
     stamp="2020$(printf '%02d' $(( (i - 1) / 28 + 1 )))$(printf '%02d' $(( (i - 1) % 28 + 1 )))"
-    : > "$r/backups/claudeclaw-${stamp}-000000.tar.gz"
-    : > "$r/backups/claudeclaw-${stamp}-000000.sha256"
-    touch -t "${stamp}0000" "$r/backups/claudeclaw-${stamp}-000000.tar.gz" "$r/backups/claudeclaw-${stamp}-000000.sha256"
+    : > "$r/backups/fleet-archive-${stamp}-000000.tar.gz"
+    : > "$r/backups/fleet-archive-${stamp}-000000.sha256"
+    touch -t "${stamp}0000" "$r/backups/fleet-archive-${stamp}-000000.tar.gz" "$r/backups/fleet-archive-${stamp}-000000.sha256"
   done
   echo "$r"
 }
 # run_in <repo> [VAR=value ...]: the script with the given extra environment; stdout+stderr in $OUT, exit code in $RC.
 run_in() { local r="$1"; shift; sleep 1; OUT="$( cd "$r" && env HOME="$r/home" BACKUP_SECURITY_BIN="$KEYCHAIN_STUB" BACKUP_NOTIFY_CMD="$r/notify-stub" PG_DRILL_BIN_DIR="$r/pgbin" "$@" bash scripts/backup.sh 2>&1 )"; RC=$?; }
 # archives <repo>: how many archives the backups directory holds
-archives() { ls -1 "$1"/backups/claudeclaw-*.tar.gz 2>/dev/null | wc -l | tr -d ' '; }
+archives() { ls -1 "$1"/backups/fleet-archive-*.tar.gz "$1"/backups/claudeclaw-*.tar.gz 2>/dev/null | wc -l | tr -d ' '; }
 
 echo "(a) a refused value: exit non-zero, a named message, nothing written, the old archives untouched"
 for bad in 0 abc 010 -1 1.5 " 5" "5 " "1e2" "+3" 18446744073709551616 9223372036854775808 1000000000; do
@@ -78,7 +78,7 @@ for bad in 0 abc 010 -1 1.5 " 5" "5 " "1e2" "+3" 18446744073709551616 9223372036
   [ "$RC" -ne 0 ] && pass "BACKUP_KEEP='$bad' exits non-zero ($RC)" || fail "BACKUP_KEEP='$bad' exited 0 (output: $OUT)"
   case "$OUT" in *BACKUP_KEEP*) pass "BACKUP_KEEP='$bad' names the variable in its message" ;; *) fail "BACKUP_KEEP='$bad' gave no message naming BACKUP_KEEP: $OUT" ;; esac
   [ "$(archives "$R")" = "3" ] && pass "BACKUP_KEEP='$bad' leaves the 3 old archives (and writes no new one)" || fail "BACKUP_KEEP='$bad': $(archives "$R") archives, expected 3"
-  [ -f "$R/backups/claudeclaw-20200101-000000.sha256" ] && pass "BACKUP_KEEP='$bad' leaves the old checksum sidecar" || fail "BACKUP_KEEP='$bad' removed an old sidecar"
+  [ -f "$R/backups/fleet-archive-20200101-000000.sha256" ] && pass "BACKUP_KEEP='$bad' leaves the old checksum sidecar" || fail "BACKUP_KEEP='$bad' removed an old sidecar"
 done
 
 echo "(b) an unset or empty BACKUP_KEEP prunes nothing below the count (a run with 3 old archives keeps all 4)"
@@ -97,9 +97,9 @@ echo 2 > "$R/backups/.applied-keep"   # the count was applied before: the guard 
 run_in "$R" "BACKUP_KEEP=2"
 [ "$RC" -eq 0 ] && pass "BACKUP_KEEP=2 exits 0" || fail "BACKUP_KEEP=2 exit $RC: $OUT"
 [ "$(archives "$R")" = "2" ] && pass "BACKUP_KEEP=2 leaves 2 archives" || fail "BACKUP_KEEP=2 left $(archives "$R") archives"
-NEWEST="$(ls -1t "$R"/backups/claudeclaw-*.tar.gz | head -1)"
-case "$NEWEST" in */claudeclaw-2020*) fail "the newest archive is an old one: $NEWEST" ;; *) pass "the new archive survived the pruning" ;; esac
-[ ! -e "$R/backups/claudeclaw-20200101-000000.sha256" ] && pass "the pruned archive's checksum sidecar is gone too" || fail "a pruned archive left its sidecar"
+NEWEST="$(ls -1t "$R"/backups/fleet-archive-*.tar.gz | head -1)"
+case "$NEWEST" in */fleet-archive-2020*) fail "the newest archive is an old one: $NEWEST" ;; *) pass "the new archive survived the pruning" ;; esac
+[ ! -e "$R/backups/fleet-archive-20200101-000000.sha256" ] && pass "the pruned archive's checksum sidecar is gone too" || fail "a pruned archive left its sidecar"
 R="$(mkrepo keep1 2)"
 echo 1 > "$R/backups/.applied-keep"
 run_in "$R" "BACKUP_KEEP=1"
@@ -247,7 +247,7 @@ echo 30 > "$R/backups/.applied-keep"
 run_in "$R" "BACKUP_KEEP=29"
 sleep 1
 R2="$R"
-for ((i = 6; i <= 29; i++)); do : > "$R2/backups/claudeclaw-2020$(printf '%02d' $(( (i - 1) / 28 + 1 )))$(printf '%02d' $(( (i - 1) % 28 + 1 )))-000000.tar.gz"; done
+for ((i = 6; i <= 29; i++)); do : > "$R2/backups/fleet-archive-2020$(printf '%02d' $(( (i - 1) / 28 + 1 )))$(printf '%02d' $(( (i - 1) % 28 + 1 )))-000000.tar.gz"; done
 sleep 1  # the archive name has a one-second stamp: a second run in the same second would overwrite the first one's archive
 run_in "$R" "BACKUP_KEEP=29"
 [ "$(archives "$R")" = "31" ] && pass "j: after the quiet lower count, the first real deletion is held (31 archives, nothing pruned)" || fail "j: quiet then delete: $(archives "$R") archives, expected 31"
@@ -261,10 +261,28 @@ run_in "$R" "BACKUP_KEEP=10"
 [ "$(archives "$R")" = "10" ] && pass "k: the confirmed lower count prunes to 10" || fail "k: confirmed prune: $(archives "$R") archives, expected 10"
 [ "$(cat "$R/backups/.applied-keep")" = "10" ] && pass "k: the confirmed deletion records 10 as applied" || fail "k: applied after confirmed prune: $(cat "$R/backups/.applied-keep" 2>/dev/null), expected 10"
 sleep 1  # one-second archive stamp
-: > "$R/backups/claudeclaw-20991231-235959.tar.gz"
+: > "$R/backups/fleet-archive-20991231-235959.tar.gz"
 run_in "$R" "BACKUP_KEEP=10"
 [ "$(archives "$R")" = "10" ] && pass "k: the next single surplus archive is pruned at once (10 archives)" || fail "k: next surplus: $(archives "$R") archives, expected 10"
 [ ! -e "$R/notify.log" ] && pass "k: the next surplus deletion sends no notice" || fail "k: next surplus notified: $(cat "$R/notify.log")"
+
+echo "(l) old claudeclaw- and new fleet-archive- archives share one count: the oldest go, whatever the name"
+R="$(mkrepo mixed-names 4)"   # fleet-archive-20200101..04 (mkrepo's names)
+# 01 and 02 become legacy claudeclaw- archives (mv keeps their mtimes, so the order is by age, not by name)
+mv "$R/backups/fleet-archive-20200101-000000.tar.gz" "$R/backups/claudeclaw-20200101-000000.tar.gz"
+mv "$R/backups/fleet-archive-20200101-000000.sha256" "$R/backups/claudeclaw-20200101-000000.sha256"
+mv "$R/backups/fleet-archive-20200102-000000.tar.gz" "$R/backups/claudeclaw-20200102-000000.tar.gz"
+mv "$R/backups/fleet-archive-20200102-000000.sha256" "$R/backups/claudeclaw-20200102-000000.sha256"
+echo 4 > "$R/backups/.applied-keep"
+echo "2 0" > "$R/backups/.pending-keep"   # held before with this count, and long enough ago: this run prunes
+run_in "$R" "BACKUP_KEEP=2"
+[ "$RC" -eq 0 ] && pass "l: the mixed archives prune to 2, exit 0" || fail "l: mixed prune exit $RC: $OUT"
+[ "$(archives "$R")" = "2" ] && pass "l: 4 old (2 per name) + 1 new = 2 left, counted across both names" || fail "l: $(archives "$R") archives left, expected 2: $(ls "$R/backups" | tr '\n' ' ')"
+[ ! -e "$R/backups/claudeclaw-20200101-000000.tar.gz" ] && [ ! -e "$R/backups/claudeclaw-20200101-000000.sha256" ] && pass "l: the oldest legacy archive and its sidecar are pruned" || fail "l: oldest claudeclaw- survived"
+[ ! -e "$R/backups/claudeclaw-20200102-000000.tar.gz" ] && pass "l: a legacy archive in the middle is pruned too" || fail "l: middle legacy archive survived: $(ls "$R/backups" | tr '\n' ' ')"
+[ ! -e "$R/backups/fleet-archive-20200103-000000.tar.gz" ] && pass "l: the new-name archive beyond the count is pruned" || fail "l: fleet-archive 03 survived: $(ls "$R/backups" | tr '\n' ' ')"
+[ -f "$R/backups/fleet-archive-20200104-000000.tar.gz" ] && pass "l: the newest archive before this run stays (new name)" || fail "l: newest archive before this run was pruned"
+[ "$(cat "$R/backups/.applied-keep")" = "2" ] && pass "l: the pruning run records 2 as applied" || fail "l: applied after mixed prune: $(cat "$R/backups/.applied-keep")"
 
 # Multi-day simulation of the state table in scripts/backup.sh. One day = one run (which adds one archive) and then the
 # pending count, if any, is aged by a day, as the next morning's run would find it.
