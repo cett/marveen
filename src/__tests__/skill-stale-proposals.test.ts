@@ -149,13 +149,14 @@ describe('the notice to the submitter', () => {
 
   it('an after-commit hook of a rolled-back transaction does not run; one of a committed transaction does', async () => {
     const ran: number[] = []
-    await expect(dbx.tx(async () => {
-      afterOutermostCommit(async () => { ran.push(1) })
+    await expect(dbx.tx(() => {
+      afterOutermostCommit(() => { ran.push(1); return Promise.resolve() })
       throw new Error('rolled back on purpose')
     })).rejects.toThrow('rolled back on purpose')
     expect(ran).toEqual([])
-    await dbx.tx(async () => {
-      afterOutermostCommit(async () => { ran.push(2) })
+    await dbx.tx(() => {
+      afterOutermostCommit(() => { ran.push(2); return Promise.resolve() })
+      return Promise.resolve()
     })
     expect(ran).toEqual([2])
   })
