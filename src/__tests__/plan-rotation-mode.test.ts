@@ -452,6 +452,9 @@ describe('the other writers of system_config cannot reach CLAUDE_ROTATION_MODE',
     'db/federation.ts': 'fixed key',
     // the one-time purge: a fixed marker key, and deletes of the listed keys (none of them is the rotation mode key)
     'db/inert-settings-purge.ts': 'fixed marker key; deletes only the listed read-only keys',
+    // sets and deletes one constant key, the fingerprint of the done-notice recipient; no key or value of a caller
+    // reaches it as a key
+    'web/done-notice-recipient-watch.ts': 'fixed key',
   }
 
   it('the set of files that write system_config is exactly the reviewed one', () => {

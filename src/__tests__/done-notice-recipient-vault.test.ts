@@ -240,7 +240,7 @@ describe('routes: only a signed-in global admin changes it', () => {
     await save(owner())
     for (const [who, caller] of [...notAPerson(), ['the owner', owner()] as [string, Caller]]) {
       const out = await call('GET', `/api/vault/${ID}`, caller)
-      expect([who, out.status]).toEqual([who, 403])
+      expect([who, out.status, out.body.code]).toEqual([who, 403, 'write_only_value'])
       expect(JSON.stringify(out.body)).not.toContain(ADDRESS)
     }
   })

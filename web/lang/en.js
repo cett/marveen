@@ -1094,6 +1094,7 @@ window._i18n.en = {
   'vault.empty':                 'No secrets stored',
   'vault.loading':               'Loading...',
   'vault.toast.save_error':      'Error saving',
+  'vault.value_write_only':      'This value cannot be read back, it can only be saved again.',
   'vault.toast.delete_error':    'Error deleting',
   'vault.confirm.delete':        'Delete this secret?',
   'vault.btn.show':              'Show',

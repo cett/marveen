@@ -795,7 +795,8 @@ export async function tryHandleConnectors(ctx: RouteContext): Promise<boolean> {
       return true
     }
     if (isDoneNoticeRecipientId(id)) {
-      json(res, { error: 'forbidden', hint: 'The done-notice recipient is not served by this route' }, 403)
+      // The code lets the Vault page say, in the reader's language, that the value can only be saved again.
+      json(res, { error: 'forbidden', code: 'write_only_value', hint: 'The done-notice recipient is not served by this route' }, 403)
       return true
     }
     const ownerTenantId = resolveVaultAccess(id)
