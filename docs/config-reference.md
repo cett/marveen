@@ -5,7 +5,7 @@
 
 Values marked "not shown" are secrets: their defaults are never written here.
 
-Settings: 77. Environment variables read by the code that are not settings: 92.
+Settings: 77. Environment variables read by the code that are not settings: 94.
 
 ## agents
 
@@ -226,6 +226,7 @@ Set by the operating system, the test runner or the system itself. Not operator 
 | `CLAUDE_CODE_OAUTH_TOKEN` | internal | Credential removed from the credential probe's environment. The value is never shown. | src/web/claude-credentials-guard.ts |
 | `CLAUDE_CONFIG_DIR` | internal | Claude configuration directory, set for the memory digest child and the credential probe. | src/agent.ts, src/web/claude-credentials-guard.ts |
 | `CONNECTORS_HU_TOKEN` | internal | Token passed to the connector sync call only, set by the connectors route. The value is never shown. | src/web/routes/connectors-hu.ts |
+| `DISCORD_STATE_DIR` | internal | Discord plugin state directory override; the main channel token search reads it. | src/web/main-channel-token.ts |
 | `DISPLAY` | system | Presence check: a non-empty value makes Linux detect a graphical session. | src/platform.ts, src/web/reauth-healer.ts |
 | `FLEET_AGENT_SESSION` | internal | Set on agent sessions. The break-glass guard refuses the state-changing verbs when it is non-empty. | src/agent-session-guard.ts |
 | `FLEET_CHANNEL_BOT_TOKEN` | internal | Channel bot token passed to the voice helper's transcription and token calls. The value is never shown. | src/web/routes/voice.ts |
@@ -239,7 +240,8 @@ Set by the operating system, the test runner or the system itself. Not operator 
 | `ProgramData` | system | Windows system folder for the managed settings path. Not used on macOS or Linux. | src/web/routes/agents-channels.ts |
 | `SKIP_SYSTEM_DEPS` | internal | Set to 1 for the voice install script, by the voice route. | src/web/routes/voice.ts |
 | `SLACK_SMOKE_TEST_ALLOWED` | internal | Gate set for the Slack smoke-test run by the agents-channels route. | src/web/routes/agents-channels.ts |
-| `TELEGRAM_STATE_DIR` | internal | Telegram plugin state directory. The system sets it for the sub-agent servers; the sender gate reads it. | src/channel-coordinator/sender-gate.ts |
+| `SLACK_STATE_DIR` | internal | Slack plugin state directory override; the main channel token search reads it. | src/web/main-channel-token.ts |
+| `TELEGRAM_STATE_DIR` | internal | Telegram plugin state directory. The system sets it for the sub-agent servers; the sender gate reads it. | src/channel-coordinator/sender-gate.ts, src/web/main-channel-token.ts |
 | `TMUX` | system | Set by tmux in every pane. The full-boot sandbox refuses to start when it is set, and the process-ownership check compares its value. | src/main.ts |
 | `TMUX_BIN` | internal | Path of the tmux binary, set by the installer. Otherwise it is found on PATH and cached. | src/platform.ts |
 | `TMUX_TMPDIR` | system | Read only by the full-boot sandbox, which refuses to start unless this is an absolute path other than /tmp, /private/tmp or /. | src/main.ts |

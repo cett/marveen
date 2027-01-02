@@ -23,7 +23,16 @@ function read(path: string): string {
 }
 
 /** True when a non-empty token line exists, or when the provider pairs without one. The value is never returned. */
-export function mainChannelTokenPresent({ provider, installDir, home = homedir(), env = process.env }: MainChannelTokenInput): boolean {
+/** The plugins' state dir overrides, each read by its name (the config reference lists what is read). */
+function stateDirEnv(): Record<string, string | undefined> {
+  return {
+    TELEGRAM_STATE_DIR: process.env.TELEGRAM_STATE_DIR,
+    DISCORD_STATE_DIR: process.env.DISCORD_STATE_DIR,
+    SLACK_STATE_DIR: process.env.SLACK_STATE_DIR,
+  }
+}
+
+export function mainChannelTokenPresent({ provider, installDir, home = homedir(), env = stateDirEnv() }: MainChannelTokenInput): boolean {
   const spec = TOKEN_KEYS[provider]
   if (!spec) return true
   const line = new RegExp(`^[ \\t]*(export[ \\t]+)?${spec.key}=["']?[^"'\\s]`, 'm')
