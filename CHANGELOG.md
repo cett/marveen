@@ -14,6 +14,7 @@ Extract a version for release: `npm run release-notes -- <version>`
 ### Changed
 
 - **[API]** Backup archives are named `fleet-archive-<stamp>`. The backups endpoints list, verify and delete both the new and the older `claudeclaw-<stamp>` archives.
+- A new install seeds three egress hosts instead of a long list; the operator adds the rest. Existing databases are not changed.
 
 ### The changelog starts here
 

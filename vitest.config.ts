@@ -54,7 +54,7 @@ export default defineConfig({
       include: [...COVERAGE_INCLUDE],
       exclude: [...COVERAGE_EXCLUDE],
       // Ratchet floor, re-measured for #751 (backend coverage -> 85%, one
-      // feature branch for the whole gradual series -- Jonas's call, keep
+      // feature branch for the whole gradual series -- owner's call, keep
       // adding steps here rather than opening a PR per module). Steps so
       // far: src/web/routes/fleet-q.ts, src/web/routes/docs.ts,
       // src/web/routes/agent-taskstate.ts, src/web/routes/fleet.ts

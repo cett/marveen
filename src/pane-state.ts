@@ -534,7 +534,7 @@ export function decideMenuRecoveryAction(pane: string | null): MenuRecoveryActio
 // Permissions mode" acceptance, the "Select login method" picker, the theme
 // picker and the onboarding welcome screen. A sub-agent session stuck on one
 // of these is the fresh-install failure mode behind "scheduled tasks pile up
-// on the agents" (Oligo2000 VPS, 2026-07-22): the pane has no idle footer and
+// on the agents" (a VPS install, 2026-07-22): the pane has no idle footer and
 // no busy signal, so detectPaneState reads 'unknown', isSessionReadyForPrompt
 // stays false forever, every scheduled task defers into pending_task_retries,
 // and a forceSend task types its prompt blindly into the dialog.

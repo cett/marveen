@@ -18,7 +18,7 @@ import {
 
 describe('scrubPiiFromContent', () => {
   it('redacts an email address', () => {
-    expect(scrubPiiFromContent('reach me at jonas.gergo@gmail.com please')).toBe('reach me at [PII_REMOVED] please')
+    expect(scrubPiiFromContent('reach me at user@example.com please')).toBe('reach me at [PII_REMOVED] please')
   })
 
   it('redacts a +36-prefixed Hungarian phone number', () => {

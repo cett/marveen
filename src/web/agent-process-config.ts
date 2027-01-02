@@ -788,7 +788,7 @@ function mainRepoRootOfLinkedWorktree(dir: string, dotGitFile: string): string |
 // sub-agent launch never did: on the ORIGIN fleet every agents/<name> dir was
 // trusted interactively long ago, so the gap only bites on a FRESH install,
 // where every newly created agent parks on the trust dialog forever and its
-// scheduled tasks pile up as pending retries (Oligo2000 VPS, 2026-07-22).
+// scheduled tasks pile up as pending retries (a VPS install, 2026-07-22).
 //
 // Stamps both the given dir and its realpath (macOS /var vs /private/var,
 // symlinked homes) since Claude Code keys trust by the resolved path. Write is

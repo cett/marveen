@@ -160,6 +160,12 @@ export interface PgSchemaClassification {
  */
 export const OLD_CHAIN_V1_CHECKSUM = 'cce83b15e03792e68f130060f6e2d67ee6830fd758513795dcd614bf50a336ed'
 
+/**
+ * sha256 of version 1 as it shipped before the seed cleanup of the baseline. A database that applied that file must still
+ * start on this build. Accepted for version 1 only, and the check writes nothing. Any other checksum mismatch still diverges.
+ */
+export const SUPERSEDED_V1_CHECKSUMS: readonly string[] = ['93aedc150d7a2d7f4b6fcd9ac6c62f816d969d69a9ab09e7cfd396a98394dfa9']
+
 /** Classifies the applied rows against the shipped files. Pure: no database, no throw. */
 export function classifyPgSchema(files: PgMigrationFile[], applied: Map<number, AppliedRow>): PgSchemaClassification {
   const byVersion = new Map(files.map((f) => [f.version, f]))
@@ -191,7 +197,8 @@ export function classifyPgSchema(files: PgMigrationFile[], applied: Map<number, 
   }
   for (const row of applied.values()) {
     const file = byVersion.get(row.version)
-    if (file && row.checksum !== file.checksum) {
+    const superseded = row.version === 1 && row.checksum !== null && SUPERSEDED_V1_CHECKSUMS.includes(row.checksum)
+    if (file && row.checksum !== file.checksum && !superseded) {
       return {
         ...base,
         state: 'DIVERGED',

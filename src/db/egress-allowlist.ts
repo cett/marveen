@@ -1,6 +1,5 @@
-// Read/write access to egress_allowlist (migration 0056; the 199 domains this
-// install had in store/egress-allowlist.json at authoring time are hardcoded
-// into the migration's seed, same pattern as autonomy_categories/0053).
+// Read/write access to egress_allowlist (migration 0056; the baseline seeds only
+// the GitHub hosts, the operator adds the rest, same pattern as autonomy_categories/0053).
 //
 // The WebFetch egress-gate hook (scripts/hooks/egress-gate.mjs) runs OUTSIDE
 // this process -- it reaches this table only indirectly, through

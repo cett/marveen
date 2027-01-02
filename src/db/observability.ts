@@ -565,7 +565,7 @@ export interface TenantDeleteResult {
 //   2. Revoke api_tokens (tombstone: kept for access-history audit, revoked_at set): the tenant's own tokens, and
 //      the fleet_agent tokens of the agents the delete leaves without a tenant.
 //   3. Drop identity/access rows: dashboard_users, partner_senders, device_keys.
-//   4. Drop all approvals (including now-rejected ones per Jonas 2026-08-30).
+//   4. Drop all approvals (including now-rejected ones per owner 2026-08-30).
 //   5. Drop agent_messages and import_memories.
 //   6. Drop kanban child tables before kanban_cards.
 //   7. Drop memories row-by-row with their vector entries (safe path chosen 2026-08-30).

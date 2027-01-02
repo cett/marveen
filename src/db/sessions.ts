@@ -262,7 +262,7 @@ export async function recallByDateRange(from: string, to: string, agentId?: stri
 
   const fromTs = toBudapestTs(from, false)
   const toTs = toBudapestTs(to, true)
-  // daily_logs has no tenant_id column (Jonas Q3 decision: no migration). Only memories are tenant-filtered.
+  // daily_logs has no tenant_id column (owner Q3 decision: no migration). Only memories are tenant-filtered.
   const tc = tenantId ? ' AND tenant_id = ?' : ''
   const tp = tenantId ? [tenantId] : []
   const memSql = agentId

@@ -142,7 +142,7 @@ describe('detector 3: channel material (the one that would have caught 2026-07)'
     // The evidence files use `message_id NNN:`; a wrapper tag is the same
     // material in a different dress. Knowing one form yields a clean zero on
     // the other, and the zero is indistinguishable from "nothing to find".
-    expect(runGate([f('c.md', '{"chat_id": 1268077055, "text": "szia"}')]).ok).toBe(false);
+    expect(runGate([f('c.md', '{"chat_id": 1700000001, "text": "szia"}')]).ok).toBe(false);
     // A wrapper tag counts only with a payload marker (see the two cases above);
     // here the chat_id form stands on its own.
   });

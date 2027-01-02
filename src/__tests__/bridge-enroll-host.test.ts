@@ -1,9 +1,7 @@
 // BRIDGEHOST1 -- enroll host selection. The Bridge exists for REMOTE access,
 // so the default host must prefer the tailnet (CGNAT 100.64.0.0/10) address
-// over interface-order luck. The live failure this guards: the fleet host's
-// en0 (192.168.0.246, LAN) preceded utun4 (100.115.9.11, Tailscale) in
-// interface order, the bundle shipped the LAN address, and the Bridge died
-// with a handshake timeout the moment the laptop left the home network.
+// over interface-order luck: a LAN address listed first must not be shipped
+// while a tailnet address is up.
 import { describe, it, expect } from 'vitest'
 import { isTailnetIPv4, selectEnrollHost } from '../web/bridge-enroll.js'
 
@@ -14,7 +12,7 @@ const v6 = (address: string): Iface => ({ address, family: 'IPv6', internal: fal
 describe('isTailnetIPv4 (CGNAT 100.64.0.0/10 boundaries)', () => {
   it('accepts the range, including both edges', () => {
     expect(isTailnetIPv4('100.64.0.0')).toBe(true)
-    expect(isTailnetIPv4('100.115.9.11')).toBe(true)
+    expect(isTailnetIPv4('100.64.10.11')).toBe(true)
     expect(isTailnetIPv4('100.127.255.255')).toBe(true)
   })
   it('rejects 100.x addresses OUTSIDE the /10', () => {
@@ -22,7 +20,7 @@ describe('isTailnetIPv4 (CGNAT 100.64.0.0/10 boundaries)', () => {
     expect(isTailnetIPv4('100.128.0.0')).toBe(false)
   })
   it('rejects non-100 and non-IPv4 shapes', () => {
-    expect(isTailnetIPv4('192.168.0.246')).toBe(false)
+    expect(isTailnetIPv4('192.168.0.20')).toBe(false)
     expect(isTailnetIPv4('10.64.0.1')).toBe(false)
     expect(isTailnetIPv4('fd7a:115c::1')).toBe(false)
     expect(isTailnetIPv4('')).toBe(false)
@@ -31,27 +29,27 @@ describe('isTailnetIPv4 (CGNAT 100.64.0.0/10 boundaries)', () => {
 
 describe('selectEnrollHost', () => {
   it('THE LIVE CASE: tailnet wins even when it is NOT the first interface', () => {
-    // Mirror of the fleet host's real interface order on 2026-07-29.
+    // LAN address listed before the tailnet address.
     const host = selectEnrollHost({
-      en0: [v4('192.168.0.246')],
-      en1: [v4('192.168.0.101')],
-      utun4: [v4('100.115.9.11')],
+      en0: [v4('192.168.0.20')],
+      en1: [v4('192.168.0.21')],
+      utun4: [v4('100.64.10.11')],
     })
-    expect(host).toBe('100.115.9.11')
+    expect(host).toBe('100.64.10.11')
   })
 
   it('no tailnet present: first non-loopback IPv4 wins (pre-PR behavior unchanged)', () => {
     const host = selectEnrollHost({
-      en0: [v4('192.168.0.246')],
+      en0: [v4('192.168.0.20')],
       en1: [v4('10.0.0.5')],
     })
-    expect(host).toBe('192.168.0.246')
+    expect(host).toBe('192.168.0.20')
   })
 
   it('multiple tailnet-like addresses: the first tailnet in order, deterministically', () => {
     const host = selectEnrollHost({
       utun3: [v4('100.99.1.1')],
-      utun4: [v4('100.115.9.11')],
+      utun4: [v4('100.64.10.11')],
     })
     expect(host).toBe('100.99.1.1')
   })

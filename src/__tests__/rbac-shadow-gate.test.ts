@@ -171,7 +171,7 @@ describe('viewer role permission coverage', () => {
   })
 
   it('GET /api/messages has no table entry (remains admin:all fallback -- Q3 decision)', () => {
-    // /api/messages intentionally stays out of the table (Jónás Q3 decision).
+    // /api/messages intentionally stays out of the table (owner Q3 decision).
     // resolveRequiredPermission returns null -> caller applies admin:all.
     const perm = resolveRequiredPermission('GET', '/api/messages')
     expect(perm).toBeNull()

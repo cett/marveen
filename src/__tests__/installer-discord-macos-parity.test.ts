@@ -79,7 +79,7 @@ describe('macOS installer offers Discord with Linux parity', () => {
 
 // The upstream doc assertions (docs/channels.md, a README feature-list
 // section) are intentionally NOT ported: this fork trimmed docs/ to the
-// still-referenced files (9a437e41, Jónás-approved) and rewrote README.md as
+// still-referenced files (9a437e41, owner-approved) and rewrote README.md as
 // a fork-diff narrative rather than a feature list, so neither file exists in
 // the shape these checks assume. The functional parity (installer script,
 // lang file) above is what actually matters and is fully covered.

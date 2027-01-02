@@ -64,8 +64,8 @@ describe('getChannelToken', () => {
 
 describe('getChannelChatId', () => {
   it('reads ALLOWED_CHAT_ID for telegram', () => {
-    const env = { ALLOWED_CHAT_ID: '1268077055' }
-    expect(getChannelChatId('telegram', env)).toBe('1268077055')
+    const env = { ALLOWED_CHAT_ID: '1700000001' }
+    expect(getChannelChatId('telegram', env)).toBe('1700000001')
   })
 
   it('reads SLACK_CHANNEL_ID for slack', () => {
