@@ -256,6 +256,18 @@ for _p in $CHANNEL_PLUGINS_EXTRA; do
 done
 unset _p
 
+# No bot token = no channel. The main agent still gets its session (scheduled tasks and the dashboard talk to it), but
+# without --channels: a plugin that cannot log in never comes up, and the watchdog below would restart the service over and
+# over. The wait loop notices a token added later and starts over with the channel. Extra channel plugins keep the old path.
+. "$INSTALL_DIR/scripts/channel-token.sh"
+CHANNEL_CONFIGURED=1
+CHANNEL_ARGS="--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+if [ -z "$EXTRA_CHANNELS" ] && ! main_channel_token_present "$INSTALL_DIR" "$CHANNEL_PROVIDER"; then
+  CHANNEL_CONFIGURED=0
+  CHANNEL_ARGS=""
+  echo "channels.sh: no $CHANNEL_PROVIDER bot token -- the main agent session starts WITHOUT a channel; add the token (dashboard, or ~/.claude/channels/$CHANNEL_PROVIDER/.env) and it connects by itself" >&2
+fi
+
 # ROOT-CAUSE NOTE (kali-linux WSL, claude-code 2.1.152, 2026-05-27):
 # Inbound MCP notifications from the `--channels` plugin go through a SECOND
 # gate beyond --dangerously-skip-permissions / --dangerously-load-development-
@@ -628,7 +640,7 @@ $TMUX kill-session -t "$SESSION" 2>/dev/null || true
 # X2/B (review): the agent-session marker of the break-glass CLIs (src/agent-session-guard.ts). The channel session is not
 # always named by the patterns (a headless claude -p child, an overridden name), so it carries the marker too.
 $TMUX new-session -d -s "$SESSION" -c "$INSTALL_DIR" \
-  "export FLEET_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+  "export FLEET_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}${CHANNEL_ARGS}"
 
 # Session startup guard: a Claude Code first-run dialogusait auto-accept-eljuk
 # kulonben a headless session orokre parkolna a prompton es a Telegram plugin
@@ -669,7 +681,7 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
         # entry); see the PR description / card 7EB18437.
         [ -e "$INSTALL_DIR/CLAUDE.md" ] && ln -sf "$INSTALL_DIR/CLAUDE.md" "$_CHANNELS_STARTDIR/CLAUDE.md" 2>/dev/null || true
         $TMUX new-session -d -s "$SESSION" -c "$_CHANNELS_STARTDIR" \
-          "export FLEET_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}--channels plugin:${PLUGIN_ID}${EXTRA_CHANNELS}"
+          "export FLEET_AGENT_SESSION=\"$SESSION\"; ${INSTALL_ROOT_ENV}${MCP_BATCH_ENV}${CFG_ENV}$CLAUDE --dangerously-skip-permissions ${MODEL_FLAG}${CHANNEL_ARGS}"
         unset _CHANNELS_STARTDIR
       fi
       continue
@@ -744,7 +756,7 @@ date +%s > "$INSTALL_DIR/store/.channel-last-respawn"
 #
 # We sequence both checks, log the decision, and fire only when both agree.
 # The subshell is detached so the main script keeps moving to the wait-loop.
-(
+[ "$CHANNEL_CONFIGURED" = "1" ] && (
   sleep 15
   CLAUDE_PID="$($TMUX list-panes -t "$SESSION" -F '#{pane_pid}' 2>/dev/null | head -1)"
   # Check 1: bun grandchild of the marveen-channels claude
@@ -795,7 +807,7 @@ date +%s > "$INSTALL_DIR/store/.channel-last-respawn"
 ) &
 
 # Bot menu setup (Telegram only; Slack uses App Manifest)
-if [ "$CHANNEL_PROVIDER" = "telegram" ]; then
+if [ "$CHANNEL_CONFIGURED" = "1" ] && [ "$CHANNEL_PROVIDER" = "telegram" ]; then
   "$INSTALL_DIR/scripts/set-bot-menu.sh" &
 fi
 
@@ -834,6 +846,18 @@ PLUGIN_DEAD_SINCE=0
 # Várakozás amíg a session él
 while $TMUX has-session -t "$SESSION" 2>/dev/null; do
   sleep 5
+
+  if [ "$CHANNEL_CONFIGURED" = "0" ]; then
+    # No plugin to watch. The keep-alive file is kept fresh so that no staleness watchdog restarts a session that has no
+    # channel to be deaf on.
+    touch "$INSTALL_DIR/store/.channel-keepalive"
+    if main_channel_token_present "$INSTALL_DIR" "$CHANNEL_PROVIDER"; then
+      echo "channels.sh: a $CHANNEL_PROVIDER bot token appeared -- restarting the main session with the channel" >&2
+      $TMUX kill-session -t "$SESSION" 2>/dev/null || true
+      exec /bin/bash "$INSTALL_DIR/scripts/channels.sh"
+    fi
+    continue
+  fi
 
   NOW=$(date +%s)
   _plugin_alive=false

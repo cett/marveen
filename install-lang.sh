@@ -304,6 +304,12 @@ sed_escape_value() {
   python3 -c 'import sys; sys.stdout.write(sys.argv[1].replace("\\", "\\\\").replace("&", "\\&").replace("/", "\\/"))' "$1"
 }
 
+# Said instead of "the bridge runs" when there is no bot token: channels.sh then starts the main agent without a channel.
+installer_channel_missing_notice() { # installer_channel_missing_notice <provider>
+  echo "  ! $(_t channel.missing) ($1)"
+  echo "    $(_t channel.missing_how) ~/.claude/channels/$1/.env"
+}
+
 # The tokens a fresh install needs before anybody can log in: the main agent's own token (agent-api.sh and the hooks send
 # nothing else) and the operator token (`npm run dashboard-url` signs with it). Sub-agents get theirs when they are created.
 # Both commands keep a token that is still valid, so a re-run changes nothing.
@@ -594,6 +600,10 @@ _t() {
     hu:dash.token_hint) echo "  (Egyszer hasznalhato link, 10 percig ervenyes: a bongeszo beenrollol es megtartja a sajat tokenjet)" ;;
     en:dash.no_token_hint) echo "  (For a login link run in the install folder: npm run agent-tokens -- issue-operator, then npm run dashboard-url)" ;;
     hu:dash.no_token_hint) echo "  (Belepo linkhez futtasd a telepitesi mappaban: npm run agent-tokens -- issue-operator, majd npm run dashboard-url)" ;;
+    en:channel.missing) echo "The chat channel is NOT connected: no bot token. The main agent runs without it" ;;
+    hu:channel.missing) echo "A csevego csatorna NINCS bekotve: nincs bot token. A foagens csatorna nelkul fut" ;;
+    en:channel.missing_how) echo "To connect it, set the token on the dashboard, or put its line (TELEGRAM_BOT_TOKEN=..., DISCORD_BOT_TOKEN=... or SLACK_BOT_TOKEN=...) with mode 0600 into" ;;
+    hu:channel.missing_how) echo "Bekoteshez add meg a tokent a dashboardon, vagy ird a sorat (TELEGRAM_BOT_TOKEN=..., DISCORD_BOT_TOKEN=... vagy SLACK_BOT_TOKEN=...) 0600 jogosultsaggal ide:" ;;
     en:tokens.issued) echo "Access tokens in place (main agent and operator)" ;;
     hu:tokens.issued) echo "Hozzaferesi tokenek a helyukon (foagens es operator)" ;;
     en:tokens.failed) echo "The access tokens were NOT issued: the main agent cannot reach the dashboard and there is no login link. Once the dashboard runs, issue them:" ;;

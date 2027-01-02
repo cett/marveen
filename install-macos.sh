@@ -1414,6 +1414,11 @@ echo -e "  ${GREEN}✓${NC} $(_t macos.launchagents_created)"
 # both entry points behave identically.
 . "$INSTALL_DIR/scripts/launchd-unit.sh"
 
+# Without a bot token the channels unit runs the main agent with no channel: never report that as a working bridge.
+. "$INSTALL_DIR/scripts/channel-token.sh"
+CHANNEL_STATE=ok
+main_channel_token_present "$INSTALL_DIR" "$CHANNEL_PROVIDER" || CHANNEL_STATE=none
+
 # The remedy for a unit that is not running. A function because the closing
 # summary repeats it word for word: whoever reads only the end of the run must
 # get the same commands as the mid-run block.
@@ -1438,6 +1443,7 @@ CHANNELS_PID="$(start_launchd_unit "$CHANNELS_PLIST")"
 if [ -n "$DASHBOARD_PID" ] && [ -n "$CHANNELS_PID" ]; then
   SERVICES_STATE="ok"
   echo -e "  ${GREEN}✓${NC} Szolgaltatasok elinditva (dashboard pid $DASHBOARD_PID, channels pid $CHANNELS_PID)"
+  if [ "${CHANNEL_STATE:-ok}" = "none" ]; then installer_channel_missing_notice "$CHANNEL_PROVIDER"; fi
 else
   SERVICES_STATE="down"
   warn "A SZOLGALTATASOK NEM INDULTAK EL -- a bot igy senkinek nem fog valaszolni."
@@ -1597,11 +1603,15 @@ else
   echo -e "  ${BOLD}Dashboard:${NC} http://localhost:${WEB_PORT:-3420}"
   echo -e "  ${DIM}$(_t dash.no_token_hint)${NC}"
 fi
-echo -e "  ${BOLD}Telegram:${NC} $(_t telegram.write_hint)"
+if [ "${CHANNEL_STATE:-ok}" = "none" ]; then
+  installer_channel_missing_notice "$CHANNEL_PROVIDER"
+else
+  echo -e "  ${BOLD}Telegram:${NC} $(_t telegram.write_hint)"
+fi
 echo ""
 echo -e "  ${DIM}$(_t next_steps.title)${NC}"
 echo -e "  ${DIM}$(_t next_steps.1)${NC}"
-echo -e "  ${DIM}$(_t next_steps.2)${NC}"
+if [ "${CHANNEL_STATE:-ok}" != "none" ]; then echo -e "  ${DIM}$(_t next_steps.2)${NC}"; fi
 echo -e "  ${DIM}$(_t next_steps.3)${NC}"
 echo ""
 echo -e "  ${DIM}Frissites: ./update.sh${NC}"

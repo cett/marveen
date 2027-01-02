@@ -1399,6 +1399,10 @@ else
 fi
 
 INSTALL_STEP="systemd"
+# Without a bot token the channels unit runs the main agent with no channel: never report that as a working bridge.
+. "$INSTALL_DIR/scripts/channel-token.sh"
+CHANNEL_STATE=ok
+main_channel_token_present "$INSTALL_DIR" "$CHANNEL_PROVIDER" || CHANNEL_STATE=none
 # ─────────────────────────────────────────────
 # [7/7] Automatikus inditas (systemd)
 # ─────────────────────────────────────────────
@@ -1620,14 +1624,18 @@ if pidof systemd >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; the
   sleep 2
   for svc in "${DASH_UNIT}" "${CHAN_UNIT}"; do
     if systemctl --user is-active --quiet "$svc" 2>/dev/null; then
-      ok "$svc fut"
+      if [ "$svc" = "$CHAN_UNIT" ] && [ "$CHANNEL_STATE" = "none" ]; then
+        installer_channel_missing_notice "$CHANNEL_PROVIDER"
+      else
+        ok "$svc fut"
+      fi
     else
       echo -e "  ${RED}✗${NC} $svc nem indult el"
       echo -e "  ${DIM}Log: journalctl --user -u $svc -n 20${NC}"
       SVCFAIL=1
     fi
   done
-  [ "$SVCFAIL" -eq 0 ] && ok "Mindket szolgaltatas fut"
+  if [ "$SVCFAIL" -eq 0 ] && [ "$CHANNEL_STATE" != "none" ]; then ok "Mindket szolgaltatas fut"; fi
 else
   warn "systemd --user nem elerheto (WSL / konteneren / VPS user-session nelkul) -- kozvetlen inditas."
   mkdir -p "$INSTALL_DIR/store"
@@ -1648,7 +1656,11 @@ else
     SVCFAIL=1
   fi
   if kill -0 "$(cat "$INSTALL_DIR/store/channels.pid" 2>/dev/null)" 2>/dev/null; then
-    ok "Channels (Telegram bridge) fut (nohup, pid $(cat "$INSTALL_DIR/store/channels.pid"))"
+    if [ "$CHANNEL_STATE" = "none" ]; then
+      installer_channel_missing_notice "$CHANNEL_PROVIDER"
+    else
+      ok "Channels (Telegram bridge) fut (nohup, pid $(cat "$INSTALL_DIR/store/channels.pid"))"
+    fi
   else
     echo -e "  ${RED}✗${NC} Channels nem indult el -- log: $INSTALL_DIR/store/channels.log"
     SVCFAIL=1
@@ -1825,11 +1837,15 @@ echo ""
 echo -e "  ${DIM}VPS/szerver eleres tavolrol:${NC}"
 echo -e "  ${DIM}  A .env fajlba ird: WEB_HOST=0.0.0.0${NC}"
 echo -e "  ${DIM}  Majd: systemctl --user restart ${DASH_UNIT}${NC}"
-echo -e "  ${BOLD}Telegram:${NC} Irj a botodnak!"
+if [ "$CHANNEL_STATE" = "none" ]; then
+  installer_channel_missing_notice "$CHANNEL_PROVIDER"
+else
+  echo -e "  ${BOLD}Telegram:${NC} Irj a botodnak!"
+fi
 echo ""
 echo -e "  ${DIM}Kovetkezo lepesek:${NC}"
 echo -e "  ${DIM}1. Nyisd meg a dashboardot a fenti URL-lel${NC}"
-echo -e "  ${DIM}2. Irj a botodnak Telegramon -- mar valaszolnia kell${NC}"
+if [ "$CHANNEL_STATE" != "none" ]; then echo -e "  ${DIM}2. Irj a botodnak Telegramon -- mar valaszolnia kell${NC}"; fi
 echo -e "  ${DIM}3. A Csapat oldalon hozhatsz letre tobb agenst${NC}"
 echo ""
 echo -e "  ${DIM}Hasznos parancsok:${NC}"
