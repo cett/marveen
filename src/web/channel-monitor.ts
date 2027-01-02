@@ -8,6 +8,7 @@ import { WEB_PORT } from '../config.js'
 import { logger } from '../logger.js'
 import { MAIN_AGENT_ID, SERVICE_ID, BOT_NAME, CHANNEL_PROVIDER, PROJECT_ROOT, STORE_DIR, RESPAWN_ENABLED } from '../config.js'
 import { agentDir, listAgentNames, readAgentChannelProvider, readMainModelRaw } from './agent-config.js'
+import { mainChannelTokenPresent } from './main-channel-token.js'
 import {
   agentHasChannel,
   agentSessionName,
@@ -873,6 +874,14 @@ async function triggerMainAgentMemorySave(): Promise<void> {
 // .env (e.g. via a dashboard write that no longer touches settings.json).
 function readConfiguredMainModel(): string {
   return readMainModelRaw()
+}
+
+/** The rule of scripts/channels.sh: extra channel plugins, or a bot token of the primary provider. */
+export function mainChannelConfigured(
+  projectRoot: string = PROJECT_ROOT, provider: string = CHANNEL_PROVIDER, home?: string,
+): boolean {
+  return readExtraChannelPluginIds(projectRoot).length > 0
+    || mainChannelTokenPresent({ provider, installDir: projectRoot, home })
 }
 
 // Secondary channel plugins the main session co-listens on, read from .env
@@ -2062,6 +2071,9 @@ export function startChannelPluginMonitor(): NodeJS.Timeout | null {
         }
         continue
       }
+      // No bot token: channels.sh started the main session without a channel plugin, so there is nothing to find or repair.
+      // (A session that is gone altogether is still recreated above.)
+      if (t.isMainAgent && !mainChannelConfigured()) continue
       const liveness = probeChannelPluginLiveness(claudePid, t.provider, t.agentName)
       if (liveness === 'unknown') {
         // The PROBE failed (ps timed out, state dir unreadable) -- that is not
