@@ -770,5 +770,87 @@ class FailClosed(GateCase):
             shutil.rmtree(other, ignore_errors=True)
 
 
+# Runs the gate with a glob.iglob that predates include_hidden (added in Python 3.11) under a chosen sys.version_info, so
+# the cells do not depend on the interpreter of the runner. argv: gate, reported version, optional text of another TypeError.
+OLD_GLOB_SHIM = '''
+import glob, runpy, sys
+gate, version, other = sys.argv[1:4]
+real = glob.iglob
+
+def iglob(pathname, *, recursive=False):
+    return real(pathname, recursive=recursive)
+
+def broken(pathname, **kwargs):
+    raise TypeError(other)
+
+glob.iglob = broken if other else iglob
+sys.version_info = tuple(int(part) for part in version.split('.')) + ('final', 0)
+sys.argv = [gate]
+runpy.run_path(gate, run_name='__main__')
+'''
+
+SYSTEM_PYTHON = '/usr/bin/python3'
+
+
+def system_python_version():
+    if not os.path.exists(SYSTEM_PYTHON):
+        return None
+    p = subprocess.run([SYSTEM_PYTHON, '-c', 'import sys; print("%d.%d.%d" % sys.version_info[:3])'], capture_output=True, timeout=30)
+    return p.stdout.decode().strip() if p.returncode == 0 else None
+
+
+class OldPython(GateCase):
+    """A glob word cannot be judged below Python 3.11: the call is blocked either way, the text says why."""
+
+    # the marker must never come back in a message: the refusal does not quote the command
+    GLOB_COMMANDS = ('ls src/zzmarker*.ts', 'cat src/*.ts')
+
+    def run_argv(self, argv, command):
+        payload = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': self.root})
+        env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': self.root}
+        p = subprocess.run(argv, input=payload.encode(), capture_output=True, env=env, cwd=self.root, timeout=30)
+        return p.returncode, p.stdout.decode('utf-8', 'replace'), p.stderr.decode('utf-8', 'replace')
+
+    def simulated(self, command, version='3.9.6', other=''):
+        return self.run_argv([sys.executable, '-c', OLD_GLOB_SHIM, self.gate, version, other], command)
+
+    def assert_version_refusal(self, result, command, version):
+        self.assert_denied(result, command)
+        self.assertEqual(result[2], 'SECRET READ GATE: BLOCKED -- this check needs Python 3.11 or newer, but python3 is %s. '
+                                    'Put a newer python3 first on PATH.\n' % version, command)
+
+    def test_a_glob_under_an_old_python_is_blocked_with_the_reason(self):
+        for version in ('3.9.6', '3.10.14'):
+            for cmd in self.GLOB_COMMANDS:
+                with self.subTest(version=version, cmd=cmd):
+                    self.assert_version_refusal(self.simulated(cmd, version), cmd, version)
+
+    def test_calls_without_a_glob_keep_their_verdict_and_text(self):
+        self.assert_allowed(self.simulated('cat src/a.ts'), 'plain read')
+        old = self.simulated('cat store/' + NAME)
+        self.assert_denied(old, 'key read')
+        self.assertEqual(old, self.bash('cat store/' + NAME))
+
+    def test_another_type_error_stays_an_internal_error(self):
+        rc, out, err = self.simulated('ls src/*.ts', other='something else')
+        self.assertEqual((rc, out), (2, ''), err)
+        self.assertEqual(err, 'SECRET READ GATE: BLOCKED -- internal error while checking the call (TypeError).\n')
+
+    def test_from_3_11_on_the_message_is_not_used(self):
+        rc, out, err = self.simulated('ls src/*.ts', version='3.11.0')
+        self.assertEqual((rc, out), (2, ''), err)
+        self.assertEqual(err, 'SECRET READ GATE: BLOCKED -- internal error while checking the call (TypeError).\n')
+
+    def test_the_real_system_python_when_it_is_old(self):
+        version = system_python_version()
+        if version is None or tuple(int(x) for x in version.split('.')[:2]) >= (3, 11):
+            self.skipTest('no %s older than 3.11 on this machine' % SYSTEM_PYTHON)
+        for cmd in self.GLOB_COMMANDS:
+            with self.subTest(cmd=cmd):
+                self.assert_version_refusal(self.run_argv([SYSTEM_PYTHON, self.gate], cmd), cmd, version)
+        self.assert_allowed(self.run_argv([SYSTEM_PYTHON, self.gate], 'cat src/a.ts'), 'plain read')
+        self.assert_denied(self.run_argv([SYSTEM_PYTHON, self.gate], 'cat store/' + NAME), 'key read')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)
