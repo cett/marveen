@@ -304,6 +304,55 @@ sed_escape_value() {
   python3 -c 'import sys; sys.stdout.write(sys.argv[1].replace("\\", "\\\\").replace("&", "\\&").replace("/", "\\/"))' "$1"
 }
 
+# The tokens a fresh install needs before anybody can log in: the main agent's own token (agent-api.sh and the hooks send
+# nothing else) and the operator token (`npm run dashboard-url` signs with it). Sub-agents get theirs when they are created.
+# Both commands keep a token that is still valid, so a re-run changes nothing.
+#
+# Call AFTER the services were started: on an empty database the dashboard's first start creates the schema, so the first
+# tries can fail. INSTALLER_TOKEN_TRIES (default 30, 2 s apart) bounds the wait. Exit 77 is the CLI's refusal inside an
+# agent session: no retry can change that. Never fails the installer; returns 0 = both tokens are in place.
+installer_issue_tokens() { # installer_issue_tokens <install-dir> <main-agent-id>
+  local dir="$1" main="$2" tries="${INSTALLER_TOKEN_TRIES:-30}" i=1 rc
+  while :; do
+    rc=0
+    (cd "$dir" && npm run --silent agent-tokens -- issue "$main" && npm run --silent agent-tokens -- issue-operator) >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  ✓ $(_t tokens.issued)"
+      return 0
+    fi
+    if [ "$rc" -eq 77 ] || [ "$i" -ge "$tries" ]; then break; fi
+    i=$((i + 1))
+    sleep 2
+  done
+  echo "  ! $(_t tokens.failed)"
+  echo "      cd \"$dir\" && npm run agent-tokens -- issue $main && npm run agent-tokens -- issue-operator"
+  return 1
+}
+
+# backup.sh dumps the database with the backup role's passfile, which no installer creates (the password belongs to the
+# person who provisioned the role). Without it every backup run fails and the retention is held, so say it at the end of the
+# install, with the steps. The file is only tested for existence and mode; it is never read.
+installer_backup_passfile_notice() { # installer_backup_passfile_notice <install-dir>
+  local passfile="${PG_DRILL_BACKUP_PASSFILE:-$HOME/.pgpass-fleet-backup}" mode=""
+  if [ -f "$passfile" ]; then
+    mode="$(stat -c '%a' "$passfile" 2>/dev/null || stat -f '%Lp' "$passfile" 2>/dev/null || true)"
+    [ "$mode" = "600" ] && return 0
+    echo ""
+    echo "  ! $(_t backup.passfile_mode): $passfile"
+    echo "      chmod 600 \"$passfile\""
+    return 0
+  fi
+  echo ""
+  echo "  ! $(_t backup.passfile_missing): $passfile"
+  echo "    $(_t backup.passfile_effect)"
+  echo "    $(_t backup.passfile_step)"
+  echo "      127.0.0.1:5432:*:fleet_backup:<$(_t backup.passfile_password)>"
+  echo "      chmod 600 \"$passfile\""
+  echo "    $(_t backup.passfile_check)"
+  echo "      cd \"$1\" && bash scripts/backup.sh"
+  echo "    $(_t backup.passfile_docs) $1/docs/pg-provisioning.md"
+}
+
 _t() {
   local key="$1"
   local lang="${FLEET_LANG:-hu}"
@@ -543,8 +592,26 @@ _t() {
     # ── Done section ──────────────────────────────────────────────────
     en:dash.token_hint) echo "  (Single-use link, valid 10 minutes: the browser enrolls itself and keeps its own token)" ;;
     hu:dash.token_hint) echo "  (Egyszer hasznalhato link, 10 percig ervenyes: a bongeszo beenrollol es megtartja a sajat tokenjet)" ;;
-    en:dash.no_token_hint) echo "  (Run npm run dashboard-url in the install folder for a login link)" ;;
-    hu:dash.no_token_hint) echo "  (Futtasd a telepitesi mappaban: npm run dashboard-url, es kapsz egy belepo linket)" ;;
+    en:dash.no_token_hint) echo "  (For a login link run in the install folder: npm run agent-tokens -- issue-operator, then npm run dashboard-url)" ;;
+    hu:dash.no_token_hint) echo "  (Belepo linkhez futtasd a telepitesi mappaban: npm run agent-tokens -- issue-operator, majd npm run dashboard-url)" ;;
+    en:tokens.issued) echo "Access tokens in place (main agent and operator)" ;;
+    hu:tokens.issued) echo "Hozzaferesi tokenek a helyukon (foagens es operator)" ;;
+    en:tokens.failed) echo "The access tokens were NOT issued: the main agent cannot reach the dashboard and there is no login link. Once the dashboard runs, issue them:" ;;
+    hu:tokens.failed) echo "A hozzaferesi tokenek NEM keszultek el: a foagens nem eri el a dashboardot, es nincs belepo link. Ha a dashboard mar fut, add ki oket:" ;;
+    en:backup.passfile_missing) echo "BACKUP IS NOT SET UP: the backup password file is missing" ;;
+    hu:backup.passfile_missing) echo "A MENTES NINCS BEALLITVA: hianyzik a mento jelszofajl" ;;
+    en:backup.passfile_mode) echo "BACKUP IS NOT SET UP: the backup password file must have mode 0600" ;;
+    hu:backup.passfile_mode) echo "A MENTES NINCS BEALLITVA: a mento jelszofajl jogosultsaga 0600 kell legyen" ;;
+    en:backup.passfile_effect) echo "Until it exists every backup run fails without a database dump, and old backups are not pruned." ;;
+    hu:backup.passfile_effect) echo "Amig nincs meg, minden mentes adatbazis-dump nelkul, hibaval all le, es a regi mentesek nem torlodnek." ;;
+    en:backup.passfile_step) echo "To do: create the file with an editor, with this one line (host and port of your PostgreSQL), then set its mode:" ;;
+    hu:backup.passfile_step) echo "Teendo: hozd letre a fajlt szerkesztovel, ezzel az egy sorral (a PostgreSQL-ed cime es portja), majd allitsd a jogosultsagot:" ;;
+    en:backup.passfile_password) echo "password of the fleet_backup role" ;;
+    hu:backup.passfile_password) echo "a fleet_backup szerepkor jelszava" ;;
+    en:backup.passfile_check) echo "Check:" ;;
+    hu:backup.passfile_check) echo "Ellenorzes:" ;;
+    en:backup.passfile_docs) echo "Details:" ;;
+    hu:backup.passfile_docs) echo "Reszletek:" ;;
     en:telegram.write_hint) echo "  Telegram: Write to your bot!" ;;
     hu:telegram.write_hint) echo "  Telegram: Irj a botodnak!" ;;
     en:next_steps.title) echo "  Next steps:" ;;

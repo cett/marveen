@@ -217,7 +217,8 @@ if command -v free &>/dev/null; then
 fi
 
 MISSING_PKGS=""
-for pkg in ffmpeg git tmux lsof curl python3 pipx unzip; do
+# zstd: the Ollama installer unpacks with it, and a minimal image does not have it.
+for pkg in ffmpeg git tmux lsof curl python3 pipx unzip zstd; do
   if ! command -v "$pkg" &>/dev/null; then
     MISSING_PKGS="$MISSING_PKGS $pkg"
   fi
@@ -327,7 +328,9 @@ ok "unzip" $(unzip -v | awk 'NR==1 {print $2}')
 # git itt mar garantaltan telepitve van (lasd fentebb a [1/7] lepest).
 if [ ! -f "$INSTALL_DIR/package.json" ]; then
   warn "A telepito a repon kivulrol fut (nincs package.json itt: $INSTALL_DIR)."
-  TARGET_DIR="$HOME/marveen"
+  TARGET_DIR="$HOME/fleetward"
+  # A checkout an earlier bootstrap made under the old name is reused: a second clone beside it would be a second install.
+  [ ! -f "$TARGET_DIR/package.json" ] && [ -f "$HOME/marveen/package.json" ] && TARGET_DIR="$HOME/marveen"
   if [ -f "$TARGET_DIR/package.json" ]; then
     ok "Meglevo checkout: $TARGET_DIR -- frissites..."
     git -C "$TARGET_DIR" pull --ff-only 2>/dev/null || warn "git pull kihagyva (helyi valtozasok lehetnek)."
@@ -436,14 +439,15 @@ fi
 # XDG_RUNTIME_DIR + DBUS: headless szerveren automatikusan beallitjuk
 # (detektalas: nincs DISPLAY es nincs WAYLAND_DISPLAY)
 if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-  XDG_BLOCK='# marveen-user-bus: XDG_RUNTIME_DIR + DBUS headless szerveren
+  XDG_BLOCK='# fleet-user-bus: XDG_RUNTIME_DIR + DBUS headless szerveren
 if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
   export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 fi
 if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 fi'
-  ensure_block_in_rc 'marveen-user-bus' "$XDG_BLOCK"
+  # The marker is the part the old block name shares: an rc file that already has the block does not get a second one.
+  ensure_block_in_rc 'user-bus: XDG_RUNTIME_DIR' "$XDG_BLOCK"
   # Aktivaljuk az aktualis sessionban is
   if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
     export XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -1611,6 +1615,8 @@ if pidof systemd >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; the
   systemctl --user enable "${DASH_UNIT}" "${CHAN_UNIT}" "${MORN_UNIT}.timer" "${SERVICE_ID}-host-watchdog.service" 2>/dev/null || true
   ok "systemd unitok generalva es engedelyezve"
   systemctl --user start "${DASH_UNIT}" "${CHAN_UNIT}" 2>/dev/null || true
+  # Enabling a timer does not start it: without this it would not fire before the next login or boot.
+  systemctl --user start "${MORN_UNIT}.timer" 2>/dev/null || warn "${MORN_UNIT}.timer nem indult el"
   sleep 2
   for svc in "${DASH_UNIT}" "${CHAN_UNIT}"; do
     if systemctl --user is-active --quiet "$svc" 2>/dev/null; then
@@ -1649,6 +1655,10 @@ else
   fi
   echo -e "  ${DIM}Ujrainditas kesobb: ./scripts/start.sh${NC}"
 fi
+
+INSTALL_STEP="access-tokens"
+# Before pairing and migration: both may talk to the dashboard.
+installer_issue_tokens "$INSTALL_DIR" "$MAIN_AGENT_ID" || true
 
 # Ellenorzes
 sleep 3
@@ -1831,6 +1841,8 @@ echo -e "  ${DIM}  ./scripts/start.sh${NC}                           $(_t linux.
 echo -e "  ${DIM}  ./scripts/stop.sh${NC}                            -- leallitas"
 echo ""
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+
+installer_backup_passfile_notice "$INSTALL_DIR"
 
 # The auth verdict is repeated LAST, because the "next steps" above tell the
 # user the bot will answer -- which is false when the services have no working

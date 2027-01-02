@@ -1478,6 +1478,10 @@ else
   echo -e "  ${GREEN}✓${NC} ${CHANNEL_PROVIDER} plugin ellenorizve"
 fi
 
+INSTALL_STEP="access-tokens"
+# Before pairing and migration: both may talk to the dashboard.
+installer_issue_tokens "$INSTALL_DIR" "$MAIN_AGENT_ID" || true
+
 # Channel pairing flow (Telegram only; Slack uses OAuth / App install)
 if [ "$CHANNEL_PROVIDER" = "telegram" ] && [ -n "${BOT_TOKEN:+set}" ]; then
   echo ""
@@ -1604,6 +1608,8 @@ echo -e "  ${DIM}Frissites: ./update.sh${NC}"
 echo -e "  ${DIM}Leallitas: ./scripts/stop.sh${NC}"
 echo ""
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+
+installer_backup_passfile_notice "$INSTALL_DIR"
 
 # The auth verdict is repeated LAST: the closing "next steps" tell the user the
 # bot will answer, which is false when the services have no working credential.
