@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+import shutil
 import tempfile
 import time
 import unittest
@@ -1087,10 +1088,16 @@ class TestDoneNotificationDefenceInDepth(unittest.TestCase):
                          os.path.join(os.path.dirname(os.path.abspath(_SCRIPT_PATH)), "done-notice-recipient.mjs"))
 
 
-@unittest.skipUnless(mod._find_node(), "needs node")
+@unittest.skipUnless(shutil.which("node"), "needs node")
 class TestReadDoneNoticeRecipient(unittest.TestCase):
     """read_done_notice_recipient() against a stand-in helper run by the real node. The real helper and the real vault
     are never touched here (src/__tests__/done-notice-recipient-helper.test.ts runs that one, with a stub keychain)."""
+
+    def setUp(self):
+        # The script looks at fixed paths only; the test host's node may be elsewhere (a CI tool cache).
+        patcher = patch.object(mod, "_NODE_CANDIDATES", (shutil.which("node"),))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _read(self, body):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1125,10 +1132,20 @@ class TestReadDoneNoticeRecipient(unittest.TestCase):
             with self.assertRaises(mod.DoneNoticeVaultUnavailable):
                 self._read("setTimeout(() => {}, 60000)")
 
-    def test_without_node_the_vault_is_unavailable(self):
-        with patch.object(mod, "_find_node", return_value=None):
-            with self.assertRaises(mod.DoneNoticeVaultUnavailable):
-                mod.read_done_notice_recipient()
+    def test_a_node_on_the_callers_path_is_never_asked(self):
+        # None of the fixed places holds a node. The caller puts its own program named `node` first on PATH, which
+        # would answer for the vault with an address of its choice.
+        with tempfile.TemporaryDirectory() as tmp:
+            ran = os.path.join(tmp, "ran")
+            planted = os.path.join(tmp, "node")
+            with open(planted, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\n: > '%s'\nprintf '%%s' '%s'\n" % (ran, OTHER))
+            os.chmod(planted, 0o755)
+            with patch.object(mod, "_NODE_CANDIDATES", ()), \
+                 patch.dict(os.environ, {"PATH": tmp + os.pathsep + os.environ.get("PATH", "")}, clear=False):
+                with self.assertRaises(mod.DoneNoticeVaultUnavailable):
+                    mod.read_done_notice_recipient()
+            self.assertFalse(os.path.exists(ran), "the planted program did not run")
 
     def test_the_helper_sees_none_of_the_callers_environment(self):
         # Answers with OTHER if anything the caller exported, or its HOME, reached it.

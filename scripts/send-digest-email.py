@@ -47,7 +47,6 @@ import json
 import math
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -244,7 +243,8 @@ def send_via_gmail(access_token, raw_mime):
 # elsewhere.
 _DONE_NOTICE_RECIPIENT_HELPER = os.path.join(SCRIPT_DIR, "done-notice-recipient.mjs")
 _DONE_NOTICE_HELPER_TIMEOUT_SECONDS = 30
-# Looked up in this order before the caller's PATH, so a `node` planted on PATH does not shadow an installed one.
+# The only places `node` is taken from. Never the caller's PATH: whatever runs as `node` answers for the vault, so a
+# PATH lookup would let the caller choose the recipient.
 _NODE_CANDIDATES = ("/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node")
 # The same pattern as isPlainAddress() in src/web/vault-reserved.ts: exactly one plain address, nothing around it.
 _PLAIN_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
@@ -314,7 +314,7 @@ def _find_node():
     for candidate in _NODE_CANDIDATES:
         if os.access(candidate, os.X_OK):
             return candidate
-    return shutil.which("node")
+    return None
 
 
 def _helper_env():
